@@ -1,0 +1,27 @@
+<resources>
+    <string name="app_name">M B Infoware</string>
+    <string name="brand_tagline">Trusted Since 1995</string>
+    <string name="hero_badge">Trusted local tech partner since 1995</string>
+    <string name="hero_title_prefix">Printers, accessories,</string>
+    <string name="hero_title_highlight">and dependable after-sales support.</string>
+    <string name="hero_subtitle">Shop genuine products, request quotes, and raise printer service tickets from one clean storefront built for everyday buyers and businesses.</string>
+    <string name="cta_shop_products">Shop Products</string>
+    <string name="cta_book_service">Book Printer Service</string>
+    <string name="nav_home">Home</string>
+    <string name="nav_shop">Shop</string>
+    <string name="nav_service">Service</string>
+    <string name="nav_track">Track</string>
+    <string name="nav_account">Account</string>
+    <string name="nav_about">About</string>
+    <string name="nav_contact">Contact</string>
+    <string name="nav_faq">FAQ</string>
+    <string name="cd_brand_logo">M B Infoware logo</string>
+    <string name="cd_search">Search products</string>
+    <string name="cd_account">Open account</string>
+    <string name="cd_cart">Open shopping cart</string>
+    <string name="cd_menu">Open navigation menu</string>
+    <string name="cd_close">Close</string>
+    <string name="cd_wishlist">Toggle wishlist</string>
+    <string name="cd_whatsapp">Chat on WhatsApp</string>
+    <string name="cd_call">Call M B Infoware</string>
+</resources>

@@ -1,0 +1,19 @@
+# Gradle & Android Build
+*.iml
+.gradle/
+.kotlin/
+build/
+app/build/
+captures/
+.externalNativeBuild/
+.cxx/
+local.properties
+.idea/
+
+# Keystores (keep debug.keystore.base64)
+*.jks
+debug.keystore
+
+# OS
+.DS_Store
+Thumbs.db

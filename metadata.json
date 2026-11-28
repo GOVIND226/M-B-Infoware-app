@@ -1,0 +1,6 @@
+{
+  "name": "M B Infoware",
+  "description": "Smart Tech Store and Printer Service Portal — Printers, laptop accessories, toner & ink, product quotes, order tracking, and printer service tickets since 1995.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
