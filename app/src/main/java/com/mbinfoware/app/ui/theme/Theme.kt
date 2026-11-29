@@ -5,8 +5,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import com.mbinfoware.app.ui.remoteconfig.StorefrontThemePalette
+
+val LocalStorefrontThemePalette = compositionLocalOf { StorefrontThemePalette.DEFAULT }
 
 private val MbLightColorScheme = lightColorScheme(
     primary = BrandBlue,
@@ -43,11 +49,49 @@ private val MbShapes = Shapes(
 )
 
 @Composable
-fun MbInfowareTheme(content: @Composable () -> Unit) {
-    MaterialTheme(
-        colorScheme = MbLightColorScheme,
-        typography = MbTypography,
-        shapes = MbShapes,
-        content = content
-    )
+fun MbInfowareTheme(
+    remotePalette: StorefrontThemePalette = StorefrontThemePalette.DEFAULT,
+    content: @Composable () -> Unit
+) {
+    val colorScheme = remember(remotePalette) {
+        if (remotePalette == StorefrontThemePalette.DEFAULT) {
+            MbLightColorScheme
+        } else {
+            lightColorScheme(
+                primary = remotePalette.primary,
+                onPrimary = Color.White,
+                primaryContainer = remotePalette.primarySoft,
+                onPrimaryContainer = remotePalette.accent,
+                secondary = remotePalette.secondary,
+                onSecondary = Color.White,
+                secondaryContainer = remotePalette.secondarySoft,
+                onSecondaryContainer = remotePalette.secondary,
+                tertiary = remotePalette.accent,
+                onTertiary = Color.White,
+                tertiaryContainer = remotePalette.primarySoft,
+                onTertiaryContainer = remotePalette.accent,
+                background = remotePalette.background,
+                onBackground = remotePalette.textPrimary,
+                surface = remotePalette.surface,
+                onSurface = remotePalette.textPrimary,
+                surfaceVariant = SurfaceSoft,
+                onSurfaceVariant = remotePalette.textSecondary,
+                outline = BorderHairline,
+                outlineVariant = BorderStrong,
+                error = DangerRed,
+                onError = Color.White,
+                errorContainer = DangerSoft,
+                onErrorContainer = DangerRedDark
+            )
+        }
+    }
+
+    CompositionLocalProvider(LocalStorefrontThemePalette provides remotePalette) {
+        MaterialTheme(
+            colorScheme = colorScheme,
+            typography = MbTypography,
+            shapes = MbShapes,
+            content = content
+        )
+    }
 }

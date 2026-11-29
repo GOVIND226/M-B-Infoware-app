@@ -41,6 +41,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -88,11 +89,19 @@ fun AccountScreen(
     onIncrementCart: (Product) -> Unit,
     onDecrementCart: (String) -> Unit,
     onToggleWishlist: (String) -> Unit,
-    onSignOut: () -> Unit
+    onSignOut: () -> Unit,
+    wishlistEnabled: Boolean = true
 ) {
     val profile = state.userProfile
     var selectedTab by remember { mutableIntStateOf(0) }
-    val tabs = listOf("My Info", "Addresses", "Saved")
+    val tabs = remember(wishlistEnabled) {
+        if (wishlistEnabled) listOf("My Info", "Addresses", "Saved") else listOf("My Info", "Addresses")
+    }
+    LaunchedEffect(wishlistEnabled, tabs.size) {
+        if (selectedTab >= tabs.size) {
+            selectedTab = 0
+        }
+    }
     var editingAddress by remember { mutableStateOf<SavedAddress?>(null) }
 
     var editName by remember(profile?.name) { mutableStateOf(profile?.name.orEmpty()) }
@@ -397,6 +406,7 @@ fun AccountScreen(
                                     onIncrement = { onIncrementCart(product) },
                                     onDecrement = { onDecrementCart(product.id) },
                                     onToggleWishlist = { onToggleWishlist(product.id) },
+                                    wishlistEnabled = wishlistEnabled,
                                     modifier = Modifier.weight(1f)
                                 )
                             }

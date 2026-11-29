@@ -363,7 +363,8 @@ fun BlinkitProductCard(
     onIncrement: () -> Unit,
     onDecrement: () -> Unit,
     onToggleWishlist: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    wishlistEnabled: Boolean = true
 ) {
     Card(
         shape = RoundedCornerShape(20.dp),
@@ -413,24 +414,27 @@ fun BlinkitProductCard(
                     }
                 }
 
-                Surface(
-                    shape = CircleShape,
-                    color = SurfaceWhite,
-                    shadowElevation = 1.dp,
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(8.dp)
-                        .size(30.dp)
-                        .clip(CircleShape)
-                        .clickable { onToggleWishlist() }
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = if (isWishlisted) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                            contentDescription = "Save item",
-                            tint = if (isWishlisted) DangerRed else InkMuted,
-                            modifier = Modifier.size(16.dp)
-                        )
+                if (wishlistEnabled) {
+                    Surface(
+                        shape = CircleShape,
+                        color = SurfaceWhite,
+                        shadowElevation = 1.dp,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(8.dp)
+                            .size(30.dp)
+                            .clip(CircleShape)
+                            .clickable { onToggleWishlist() }
+                            .testTag("wishlist_toggle_${product.id}")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = if (isWishlisted) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                                contentDescription = "Save item",
+                                tint = if (isWishlisted) DangerRed else InkMuted,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
                     }
                 }
             }

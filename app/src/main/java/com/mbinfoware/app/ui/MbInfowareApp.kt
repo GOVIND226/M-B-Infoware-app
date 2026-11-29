@@ -1,5 +1,10 @@
 package com.mbinfoware.app.ui
 
+import android.app.Application
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -71,7 +76,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
@@ -90,6 +98,7 @@ import com.mbinfoware.app.ui.components.AiChatBottomSheet
 import com.mbinfoware.app.ui.components.BlinkitStyleTopHeader
 import com.mbinfoware.app.ui.components.FloatingCartBar
 import com.mbinfoware.app.ui.components.QuickAddressPickerSheet
+import com.mbinfoware.app.ui.components.StorefrontMaintenanceBanner
 import com.mbinfoware.app.ui.screens.AboutScreen
 import com.mbinfoware.app.ui.screens.AccountOnboardingScreen
 import com.mbinfoware.app.ui.screens.AccountScreen
@@ -111,7 +120,6 @@ import com.mbinfoware.app.ui.screens.SplashIntroScreen
 import com.mbinfoware.app.ui.screens.TaxInvoiceDialog
 import com.mbinfoware.app.ui.theme.BorderHairline
 import com.mbinfoware.app.ui.theme.BrandBlue
-import com.mbinfoware.app.ui.theme.BrandBlueSoft
 import com.mbinfoware.app.ui.theme.CanvasBg
 import com.mbinfoware.app.ui.theme.DangerBorder
 import com.mbinfoware.app.ui.theme.DangerRed
@@ -119,7 +127,9 @@ import com.mbinfoware.app.ui.theme.DangerSoft
 import com.mbinfoware.app.ui.theme.InkMuted
 import com.mbinfoware.app.ui.theme.InkPrimary
 import com.mbinfoware.app.ui.theme.InkSecondary
+import com.mbinfoware.app.ui.theme.MbInfowareTheme
 import com.mbinfoware.app.ui.theme.SurfaceWhite
+import com.mbinfoware.app.ui.viewmodel.RemoteConfigViewModel
 import com.mbinfoware.app.ui.viewmodel.StoreViewModel
 
 private data class NavTab(
@@ -243,6 +253,8 @@ private fun AuthenticatedStoreHost(
     onSignOut: () -> Unit
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val application = remember(context) { context.applicationContext as Application }
 
     val viewModel: StoreViewModel = viewModel(
         key = currentUserId,
@@ -256,7 +268,64 @@ private fun AuthenticatedStoreHost(
         }
     )
 
+    val remoteConfigViewModel: RemoteConfigViewModel = viewModel(
+        key = "remote_config_$currentUserId",
+        factory = remember(application) { RemoteConfigViewModel.factory(application) }
+    )
+
+    // Lifecycle-safe remote config observation: starts once on authenticated host enter and
+    // stops cleanly on sign-out / host disposal so zero duplicate listeners survive.
+    DisposableEffect(remoteConfigViewModel, currentUserId) {
+        remoteConfigViewModel.startSession(isInitiallyOffline = !isDeviceOnline(context))
+        onDispose {
+            remoteConfigViewModel.stopSession()
+        }
+    }
+
+    // Re-evaluate scheduled campaigns and resync server clock when returning to foreground.
+    DisposableEffect(lifecycleOwner, remoteConfigViewModel) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                remoteConfigViewModel.onAppForegrounded()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    // Observe network transitions for offline banner cache policy and post-offline clock resync.
+    DisposableEffect(context, remoteConfigViewModel) {
+        val connectivityManager = runCatching {
+            context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        }.getOrNull()
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                remoteConfigViewModel.onConnectivityChanged(isOnline = true)
+            }
+
+            override fun onLost(network: Network) {
+                remoteConfigViewModel.onConnectivityChanged(isOnline = isDeviceOnline(context))
+            }
+
+            override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
+                val hasInternet = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                remoteConfigViewModel.onConnectivityChanged(isOnline = hasInternet)
+            }
+        }
+        val registered = connectivityManager != null && runCatching {
+            connectivityManager.registerDefaultNetworkCallback(callback)
+        }.isSuccess
+        onDispose {
+            if (registered) {
+                runCatching { connectivityManager?.unregisterNetworkCallback(callback) }
+            }
+        }
+    }
+
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val remoteConfig by remoteConfigViewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(state.userProfile?.screenShieldEnabled) {
@@ -372,18 +441,42 @@ private fun AuthenticatedStoreHost(
     }
 
     // 3. Full Authenticated Storefront — Clean, Easy, Fast
-    val navTabs = listOf(
-        NavTab(AppPage.HOME, "Home", Icons.Filled.Home),
-        NavTab(AppPage.SHOP, "Shop", Icons.Filled.Storefront),
-        NavTab(AppPage.SERVICE, "Repair", Icons.Filled.Build),
-        NavTab(AppPage.ORDERS, "Orders", Icons.Filled.LocalShipping),
-        NavTab(AppPage.ACCOUNT, "Account", Icons.Filled.Person)
-    )
+    val featureFlags = remoteConfig.featureFlags
+    val palette = remoteConfig.themePalette
+
+    // Safely close active overlays or leave disabled sections if feature flags change remotely
+    LaunchedEffect(featureFlags.aiAssistantEnabled) {
+        if (!featureFlags.aiAssistantEnabled && state.isAiChatOpen) {
+            viewModel.setAiChatOpen(false)
+        }
+    }
+    LaunchedEffect(featureFlags.quoteRequestsEnabled) {
+        if (!featureFlags.quoteRequestsEnabled && state.quoteProduct != null) {
+            viewModel.closeQuoteDialog()
+        }
+    }
+    LaunchedEffect(featureFlags.serviceRepairEnabled, state.currentPage) {
+        if (!featureFlags.serviceRepairEnabled && state.currentPage == AppPage.SERVICE) {
+            viewModel.navigateTo(AppPage.HOME)
+        }
+    }
+
+    val navTabs = remember(featureFlags.serviceRepairEnabled) {
+        buildList {
+            add(NavTab(AppPage.HOME, "Home", Icons.Filled.Home))
+            add(NavTab(AppPage.SHOP, "Shop", Icons.Filled.Storefront))
+            if (featureFlags.serviceRepairEnabled) {
+                add(NavTab(AppPage.SERVICE, "Repair", Icons.Filled.Build))
+            }
+            add(NavTab(AppPage.ORDERS, "Orders", Icons.Filled.LocalShipping))
+            add(NavTab(AppPage.ACCOUNT, "Account", Icons.Filled.Person))
+        }
+    }
 
     val isTopLevelTab = state.currentPage in navTabs.map { it.page }
     val showTopHeader = isTopLevelTab
     val showFloatingCart = state.cartCount > 0 && state.currentPage in listOf(AppPage.HOME, AppPage.SHOP, AppPage.SERVICE, AppPage.ORDERS)
-    val showAiBubble = isTopLevelTab && !state.isAiChatOpen
+    val showAiBubble = featureFlags.aiAssistantEnabled && isTopLevelTab && !state.isAiChatOpen
 
     BackHandler(
         enabled = state.currentPage != AppPage.HOME ||
@@ -397,12 +490,13 @@ private fun AuthenticatedStoreHost(
         viewModel.navigateBack()
     }
 
+    MbInfowareTheme(remotePalette = palette) {
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useNavigationRail = maxWidth >= 680.dp
 
-        Row(modifier = Modifier.fillMaxSize().background(CanvasBg)) {
+        Row(modifier = Modifier.fillMaxSize().background(palette.background)) {
             if (useNavigationRail) {
-                NavigationRail(containerColor = SurfaceWhite) {
+                NavigationRail(containerColor = palette.surface) {
                     navTabs.forEach { tab ->
                         NavigationRailItem(
                             selected = state.currentPage == tab.page,
@@ -415,7 +509,7 @@ private fun AuthenticatedStoreHost(
             }
 
             Scaffold(
-                containerColor = CanvasBg,
+                containerColor = palette.background,
                 snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
                 topBar = {
                     if (showTopHeader) {
@@ -432,7 +526,7 @@ private fun AuthenticatedStoreHost(
                     if (!useNavigationRail && isTopLevelTab) {
                         Column {
                             HorizontalDivider(color = BorderHairline, thickness = 1.dp)
-                            NavigationBar(containerColor = SurfaceWhite, tonalElevation = 0.dp) {
+                            NavigationBar(containerColor = palette.surface, tonalElevation = 0.dp) {
                                 navTabs.forEach { tab ->
                                     val selected = state.currentPage == tab.page
                                     NavigationBarItem(
@@ -448,9 +542,9 @@ private fun AuthenticatedStoreHost(
                                             )
                                         },
                                         colors = NavigationBarItemDefaults.colors(
-                                            selectedIconColor = BrandBlue,
-                                            selectedTextColor = BrandBlue,
-                                            indicatorColor = BrandBlueSoft,
+                                            selectedIconColor = palette.primary,
+                                            selectedTextColor = palette.primary,
+                                            indicatorColor = palette.primarySoft,
                                             unselectedIconColor = InkMuted,
                                             unselectedTextColor = InkMuted
                                         )
@@ -509,6 +603,8 @@ private fun AuthenticatedStoreHost(
                             }
                         }
 
+                        StorefrontMaintenanceBanner(banner = remoteConfig.maintenanceBanner)
+
                         AnimatedContent(
                             targetState = state.currentPage,
                             transitionSpec = {
@@ -524,7 +620,8 @@ private fun AuthenticatedStoreHost(
                                 onOpenProduct = { viewModel.openProductDetail(it) },
                                 onIncrementCart = { viewModel.incrementCart(it) },
                                 onDecrementCart = { viewModel.decrementCart(it) },
-                                onToggleWishlist = { viewModel.toggleWishlist(it) }
+                                onToggleWishlist = { viewModel.toggleWishlist(it) },
+                                remoteConfig = remoteConfig
                             )
 
                             AppPage.SHOP -> ShopScreen(
@@ -537,7 +634,8 @@ private fun AuthenticatedStoreHost(
                                 onOpenProduct = { viewModel.openProductDetail(it) },
                                 onIncrementCart = { viewModel.incrementCart(it) },
                                 onDecrementCart = { viewModel.decrementCart(it) },
-                                onToggleWishlist = { viewModel.toggleWishlist(it) }
+                                onToggleWishlist = { viewModel.toggleWishlist(it) },
+                                wishlistEnabled = featureFlags.wishlistEnabled
                             )
 
                             AppPage.SERVICE -> ServiceScreen(
@@ -567,7 +665,8 @@ private fun AuthenticatedStoreHost(
                                 onIncrementCart = { viewModel.incrementCart(it) },
                                 onDecrementCart = { viewModel.decrementCart(it) },
                                 onToggleWishlist = { viewModel.toggleWishlist(it) },
-                                onSignOut = onSignOut
+                                onSignOut = onSignOut,
+                                wishlistEnabled = featureFlags.wishlistEnabled
                             )
 
                             AppPage.PROFILE_EDIT -> ProfileManagementScreen(
@@ -655,7 +754,7 @@ private fun AuthenticatedStoreHost(
 
     // --- MODALS & SHEETS ---
 
-    if (state.isAiChatOpen) {
+    if (state.isAiChatOpen && featureFlags.aiAssistantEnabled) {
         AiChatBottomSheet(
             state = state,
             onDismiss = { viewModel.setAiChatOpen(false) },
@@ -711,22 +810,26 @@ private fun AuthenticatedStoreHost(
             onDecrement = { viewModel.decrementCart(product.id) },
             onRequestQuote = { viewModel.openQuoteDialog(product) },
             onSubmitReview = { rating, comment -> viewModel.submitProductReview(product, rating, comment) },
-            onDeleteReview = { viewModel.deleteProductReview(product.id) }
+            onDeleteReview = { viewModel.deleteProductReview(product.id) },
+            quoteRequestsEnabled = featureFlags.quoteRequestsEnabled,
+            productReviewsEnabled = featureFlags.productReviewsEnabled
         )
     }
 
-    state.quoteProduct?.let { product ->
-        QuoteRequestDialog(
-            product = product,
-            defaultName = state.userProfile?.name.orEmpty(),
-            defaultEmail = state.userProfile?.email.orEmpty(),
-            defaultPhone = state.userProfile?.phone.orEmpty(),
-            isBusy = state.isBusy,
-            onDismiss = { viewModel.closeQuoteDialog() },
-            onSubmit = { name, email, phone, qty, notes ->
-                viewModel.submitQuote(product, name, email, phone, qty, notes)
-            }
-        )
+    if (featureFlags.quoteRequestsEnabled) {
+        state.quoteProduct?.let { product ->
+            QuoteRequestDialog(
+                product = product,
+                defaultName = state.userProfile?.name.orEmpty(),
+                defaultEmail = state.userProfile?.email.orEmpty(),
+                defaultPhone = state.userProfile?.phone.orEmpty(),
+                isBusy = state.isBusy,
+                onDismiss = { viewModel.closeQuoteDialog() },
+                onSubmit = { name, email, phone, qty, notes ->
+                    viewModel.submitQuote(product, name, email, phone, qty, notes)
+                }
+            )
+        }
     }
 
     state.activeInvoiceOrder?.let { order ->
@@ -743,4 +846,15 @@ private fun AuthenticatedStoreHost(
             onDismiss = { viewModel.closeInvoice() }
         )
     }
+    }
+}
+
+private fun isDeviceOnline(context: Context): Boolean {
+    return runCatching {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            ?: return true
+        val activeNetwork = cm.activeNetwork ?: return false
+        val capabilities = cm.getNetworkCapabilities(activeNetwork) ?: return false
+        capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }.getOrDefault(true)
 }

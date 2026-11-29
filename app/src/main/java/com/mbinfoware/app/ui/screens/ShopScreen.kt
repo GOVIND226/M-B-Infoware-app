@@ -97,7 +97,8 @@ fun ShopScreen(
     onOpenProduct: (Product) -> Unit,
     onIncrementCart: (Product) -> Unit,
     onDecrementCart: (String) -> Unit,
-    onToggleWishlist: (String) -> Unit
+    onToggleWishlist: (String) -> Unit,
+    wishlistEnabled: Boolean = true
 ) {
     val categories = listOf("All", "Printers", "Accessories", "Toner & Ink")
     val sortOptions = listOf(
@@ -308,6 +309,7 @@ fun ShopScreen(
                             onIncrement = { onIncrementCart(product) },
                             onDecrement = { onDecrementCart(product.id) },
                             onToggleWishlist = { onToggleWishlist(product.id) },
+                            wishlistEnabled = wishlistEnabled,
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -331,7 +333,9 @@ fun ProductDetailDialog(
     onDecrement: () -> Unit,
     onRequestQuote: () -> Unit,
     onSubmitReview: (rating: Long, comment: String) -> Unit = { _, _ -> },
-    onDeleteReview: () -> Unit = {}
+    onDeleteReview: () -> Unit = {},
+    quoteRequestsEnabled: Boolean = true,
+    productReviewsEnabled: Boolean = true
 ) {
     val myReview = remember(reviews, currentUserId) {
         reviews.firstOrNull { it.userId == currentUserId }
@@ -439,15 +443,20 @@ fun ProductDetailDialog(
 
                 Spacer(modifier = Modifier.height(22.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                    OutlinedButton(
-                        onClick = onRequestQuote,
-                        shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.dp, BrandBlueBorder),
-                        modifier = Modifier.weight(1f).height(52.dp)
-                    ) {
-                        Icon(Icons.Filled.RequestQuote, contentDescription = null, tint = BrandBlue, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Bulk Price", color = BrandBlue, fontWeight = FontWeight.Bold)
+                    if (quoteRequestsEnabled) {
+                        OutlinedButton(
+                            onClick = onRequestQuote,
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, BrandBlueBorder),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(52.dp)
+                                .testTag("detail_request_quote_button")
+                        ) {
+                            Icon(Icons.Filled.RequestQuote, contentDescription = null, tint = BrandBlue, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Bulk Price", color = BrandBlue, fontWeight = FontWeight.Bold)
+                        }
                     }
 
                     if (quantityInCart == 0L) {
@@ -486,6 +495,7 @@ fun ProductDetailDialog(
                     }
                 }
 
+                if (productReviewsEnabled) {
                 // Customer Reviews Section (Live Cloud Firestore)
                 Spacer(modifier = Modifier.height(22.dp))
                 HorizontalDivider(color = BorderHairline)
@@ -628,6 +638,7 @@ fun ProductDetailDialog(
                             }
                         }
                     }
+                }
                 }
             }
         }

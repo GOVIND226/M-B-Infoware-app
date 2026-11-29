@@ -35,6 +35,7 @@ val DangerSoft = Color(0xFFFEF2F2)
 val DangerBorder = Color(0xFFFECACA)
 val WarmAmber = Color(0xFFD97706)
 val WarmAmberSoft = Color(0xFFFFFBEB)
+val WarmAmberInk = Color(0xFF78350F)
 
 // Compatibility Aliases (so any shared helper tokens stay unified in the clean light palette)
 val TextPrimary = InkPrimary
