@@ -7,7 +7,6 @@ import com.mbinfoware.app.data.remoteconfig.CoreStorefrontConfig
 import com.mbinfoware.app.data.remoteconfig.DefaultStorefrontConfigs
 import com.mbinfoware.app.data.remoteconfig.DraftStorefrontConfig
 import com.mbinfoware.app.data.remoteconfig.HomepageSectionKey
-import com.mbinfoware.app.data.remoteconfig.PublishedStorefrontConfig
 import com.mbinfoware.app.data.remoteconfig.RemoteConfigConstants
 import com.mbinfoware.app.data.remoteconfig.RemoteConfigValidator
 import com.mbinfoware.app.data.remoteconfig.RemoteFeatureFlagsConfig
@@ -20,6 +19,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.net.InetAddress
 
 class RemoteConfigModelsAndValidatorTest {
 
@@ -58,7 +58,7 @@ class RemoteConfigModelsAndValidatorTest {
     }
 
     @Test
-    fun themeValidation_enforcesWcagContrastAndNonIdenticalText() {
+    fun themeValidation_enforcesWcag21ContrastIncludingBgSecondaryAndPrimarySurface() {
         val identical = RemoteThemeConfig(backgroundHex = "#FFFFFF", textPrimaryHex = "#FFFFFF")
         assertTrue(RemoteConfigValidator.validateTheme(identical).any { it.code == "IDENTICAL_BG_TEXT" })
 
@@ -70,12 +70,44 @@ class RemoteConfigModelsAndValidatorTest {
         )
         assertTrue(RemoteConfigValidator.validateTheme(lowPrimaryContrast).any { it.code == "LOW_CONTRAST" })
 
-        val lowSecondaryContrast = RemoteThemeConfig(
+        val lowSurfaceSecondaryContrast = RemoteThemeConfig(
             surfaceHex = "#FFFFFF",
             textPrimaryHex = "#0F172A",
             textSecondaryHex = "#CBD5E1" // ~1.48:1 on white (< 3.0:1)
         )
-        assertTrue(RemoteConfigValidator.validateTheme(lowSecondaryContrast).any { it.code == "LOW_CONTRAST" })
+        assertTrue(RemoteConfigValidator.validateTheme(lowSurfaceSecondaryContrast).any { it.code == "LOW_CONTRAST" })
+
+        // Background / textSecondary < 3.0:1 (even when surface/textSecondary is fine)
+        val lowBgSecondaryContrast = RemoteThemeConfig(
+            primaryHex = "#2563EB",
+            backgroundHex = "#334155", // dark slate background
+            surfaceHex = "#FFFFFF",
+            textPrimaryHex = "#0F172A",
+            textSecondaryHex = "#475569" // low contrast on #334155
+        )
+        assertTrue(
+            RemoteConfigValidator.validateTheme(lowBgSecondaryContrast)
+                .any { it.field == "theme.textSecondaryHex" && it.code == "LOW_CONTRAST" }
+        )
+
+        // Primary / surface < 3.0:1 (invisible primary buttons on white surface)
+        val lowPrimarySurfaceContrast = RemoteThemeConfig(
+            primaryHex = "#E2E8F0", // ~1.25:1 on #FFFFFF (< 3.0:1)
+            backgroundHex = "#F6F8FC",
+            surfaceHex = "#FFFFFF",
+            textPrimaryHex = "#0F172A",
+            textSecondaryHex = "#475569"
+        )
+        assertTrue(
+            RemoteConfigValidator.validateTheme(lowPrimarySurfaceContrast)
+                .any { it.field == "theme.primaryHex" && it.code == "LOW_CONTRAST" }
+        )
+
+        // WCAG 2.1 exact white/black contrast = 21.0:1 and mid-tone #0A0A0A threshold check (10/255 = 0.03921 <= 0.04045)
+        assertEquals(21.0, RemoteConfigValidator.contrastRatio("#FFFFFF", "#000000")!!, 0.001)
+        val ratioAtThreshold = RemoteConfigValidator.contrastRatio("#0A0A0A", "#FFFFFF")!!
+        // With WCAG 2.1 0.04045: linear(10/255) = 10/255/12.92 = 0.00303527 -> (1.05)/(0.05303527) = 19.7981
+        assertEquals(19.798, ratioAtThreshold, 0.01)
 
         val darkAccessibleTheme = RemoteThemeConfig(
             primaryHex = "#60A5FA",
@@ -90,9 +122,10 @@ class RemoteConfigModelsAndValidatorTest {
     }
 
     @Test
-    fun promoBannerValidation_enforcesHttpsUrlsEnabledTitleAndContrast() {
+    fun promoBannerValidation_rejectsPrivateLoopbackIpLiteralsInternalHostsAndBadPorts() {
         assertTrue(RemoteConfigValidator.isValidOptionalHttpsUrl(""))
         assertTrue(RemoteConfigValidator.isValidOptionalHttpsUrl("https://cdn.mbinfoware.in/banners/diwali-2026.webp"))
+        assertTrue(RemoteConfigValidator.isValidOptionalHttpsUrl("https://cdn.mbinfoware.in:443/banners/diwali.webp"))
 
         val badUrls = listOf(
             "http://cdn.mbinfoware.in/banner.png",
@@ -100,7 +133,27 @@ class RemoteConfigModelsAndValidatorTest {
             "file:///etc/passwd",
             "https://user:pass@cdn.mbinfoware.in/banner.png",
             "https://localhost/banner.png",
+            "https://sub.localhost/banner.png",
+            "https://printer.local/banner.png",
+            "https://service.internal/banner.png",
+            "https://metadata.google.internal/computeMetadata/v1/",
+            "https://127.0.0.1/banner.png",
+            "https://127.0.0.1:8443/banner.png",
+            "https://10.0.0.1/banner.png",
+            "https://172.16.0.1/banner.png",
+            "https://192.168.1.1/banner.png",
+            "https://169.254.169.254/latest/meta-data/",
+            "https://[::1]/banner.png",
+            "https://[::ffff:127.0.0.1]/banner.png",
+            "https://0177.0.0.1/banner.png",
+            "https://0x7f.0x0.0x0.0x1/banner.png",
+            "https://2130706433/banner.png",
+            "https://cdn..mbinfoware.in/banner.png",
+            "https://cdn.mbinfoware.in:0/banner.png",
+            "https://cdn.mbinfoware.in:99999/banner.png",
+            "https://cdn.mbinfoware.in:abc/banner.png",
             "https://cdn.mbinfoware.in/banner with spaces.png",
+            "https://cdn.mbinfoware.in\\evil.png",
             "https://cdn.mbinfoware.in/" + "a".repeat(500)
         )
         for (url in badUrls) {
@@ -120,9 +173,60 @@ class RemoteConfigModelsAndValidatorTest {
     }
 
     @Test
-    fun heroFeatureFlagsAndSectionsValidation_rejectsInvalidBoundsAndDuplicates() {
+    fun ipAddressValidator_blocksAllNonPublicIpv4AndIpv6RangesAndAllowsPublicIps() {
+        val blockedIps = listOf(
+            "0.0.0.0",
+            "10.0.0.1",
+            "100.64.0.1",
+            "127.0.0.1",
+            "169.254.169.254",
+            "172.16.0.1",
+            "172.31.255.254",
+            "192.168.1.10",
+            "192.0.2.1",
+            "198.18.0.1",
+            "224.0.0.1",
+            "255.255.255.255",
+            "::1",
+            "::",
+            "fc00::1",
+            "fd12:3456::1",
+            "fe80::1",
+            "ff02::1",
+            "2001:db8::1",
+            "64:ff9b::127.0.0.1",
+            "64:ff9b::169.254.169.254"
+        )
+        for (ip in blockedIps) {
+            val addr = InetAddress.getByName(ip)
+            assertFalse("Expected IP '$ip' to be blocked", RemoteConfigValidator.isAllowedRemoteIpAddress(addr))
+        }
+
+        // IPv4-mapped IPv6 raw 16-byte addresses (::ffff:127.0.0.1 and ::ffff:169.254.169.254)
+        val ipv4MappedLoopback = InetAddress.getByAddress(
+            byteArrayOf(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -1, -1, 127, 0, 0, 1)
+        )
+        assertFalse(RemoteConfigValidator.isAllowedRemoteIpAddress(ipv4MappedLoopback))
+
+        val ipv4MappedMetadata = InetAddress.getByAddress(
+            byteArrayOf(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -1, -1, 169.toByte(), 254.toByte(), 169.toByte(), 254.toByte())
+        )
+        assertFalse(RemoteConfigValidator.isAllowedRemoteIpAddress(ipv4MappedMetadata))
+
+        // Public routable IPv4 & IPv6 should pass
+        assertTrue(RemoteConfigValidator.isAllowedRemoteIpAddress(InetAddress.getByName("142.250.185.78")))
+        assertTrue(RemoteConfigValidator.isAllowedRemoteIpAddress(InetAddress.getByName("1.1.1.1")))
+        assertTrue(RemoteConfigValidator.isAllowedRemoteIpAddress(InetAddress.getByName("2607:f8b0:4005:80b::200e")))
+    }
+
+    @Test
+    fun heroFeatureFlagsAndSectionsValidation_rejectsInvalidBoundsRawMaxLengthAndDuplicates() {
         val blankHero = RemoteHeroConfig(headline = "   ")
         assertTrue(RemoteConfigValidator.validateHero(blankHero).any { it.field == "hero.headline" })
+
+        // Raw length > 90 even if trimmed length <= 90 must fail (parity with firestore.rules)
+        val paddedOversizedHero = RemoteHeroConfig(headline = " ".repeat(85) + "Valid" + " ".repeat(10))
+        assertTrue(RemoteConfigValidator.validateHero(paddedOversizedHero).any { it.field == "hero.headline" && it.code == "INVALID_LENGTH" })
 
         val badMaintenance = RemoteFeatureFlagsConfig(maintenanceBannerEnabled = true, maintenanceBannerText = "Hi")
         assertTrue(RemoteConfigValidator.validateFeatureFlags(badMaintenance).any { it.code == "REQUIRED_WHEN_ENABLED" })
@@ -133,12 +237,20 @@ class RemoteConfigModelsAndValidatorTest {
     }
 
     @Test
-    fun publishedConfigValidation_enforcesSchemaVersionAndRollbackInvariants() {
+    fun publishedConfigValidation_enforcesSchemaVersionRollbackInvariantsAndRawMaxLengths() {
         val unsupportedSchema = DefaultStorefrontConfigs.BUNDLED_PUBLISHED.copy(
             core = DefaultStorefrontConfigs.BUNDLED_CORE.copy(schemaVersion = 99)
         )
         assertTrue(
             RemoteConfigValidator.validatePublishedConfig(unsupportedSchema).issues.any { it.code == "UNSUPPORTED_SCHEMA" }
+        )
+
+        val paddedOversizedSummary = DefaultStorefrontConfigs.BUNDLED_PUBLISHED.copy(
+            changeSummary = " ".repeat(190) + "Update" + " ".repeat(20)
+        )
+        assertTrue(
+            RemoteConfigValidator.validatePublishedConfig(paddedOversizedSummary).issues
+                .any { it.field == "changeSummary" && it.code == "INVALID_LENGTH" }
         )
 
         val publishWithRollbackRef = DefaultStorefrontConfigs.BUNDLED_PUBLISHED.copy(
@@ -168,7 +280,7 @@ class RemoteConfigModelsAndValidatorTest {
     }
 
     @Test
-    fun draftAndCampaignValidation_enforcesAllStage1Constraints() {
+    fun draftAndCampaignValidation_enforcesAllStage1ConstraintsIncludingNonEmptyCampaignId() {
         val validDraft = DraftStorefrontConfig(
             core = DefaultStorefrontConfigs.BUNDLED_CORE,
             baseVersion = 2,
@@ -201,6 +313,14 @@ class RemoteConfigModelsAndValidatorTest {
             updatedAtEpochMs = validStartMs
         )
         assertTrue(RemoteConfigValidator.validateCampaign(baseCampaign).valid)
+
+        // Empty campaign.id must be rejected!
+        val emptyIdCampaign = baseCampaign.copy(id = "")
+        assertTrue(RemoteConfigValidator.validateCampaign(emptyIdCampaign).issues.any { it.field == "id" && it.code == "INVALID_ID" })
+
+        // Raw length > 80 on campaign name must be rejected even if trimmed is short
+        val paddedNameCampaign = baseCampaign.copy(name = " ".repeat(70) + "Sale" + " ".repeat(20))
+        assertTrue(RemoteConfigValidator.validateCampaign(paddedNameCampaign).issues.any { it.field == "name" && it.code == "INVALID_LENGTH" })
 
         // endAt <= startAt rejected
         val reversedDates = baseCampaign.copy(endAtEpochMs = validStartMs)

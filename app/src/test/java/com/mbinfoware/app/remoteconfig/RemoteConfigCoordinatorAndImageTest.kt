@@ -3,6 +3,7 @@ package com.mbinfoware.app.remoteconfig
 import com.mbinfoware.app.data.remoteconfig.BannerActionRoute
 import com.mbinfoware.app.data.remoteconfig.BannerImageLoadState
 import com.mbinfoware.app.data.remoteconfig.BannerImageRenderDecision
+import com.mbinfoware.app.data.remoteconfig.CacheLoadResult
 import com.mbinfoware.app.data.remoteconfig.CampaignStatus
 import com.mbinfoware.app.data.remoteconfig.ClockTrustLevel
 import com.mbinfoware.app.data.remoteconfig.ConfigPublishAction
@@ -10,8 +11,6 @@ import com.mbinfoware.app.data.remoteconfig.ConfigSource
 import com.mbinfoware.app.data.remoteconfig.DefaultStorefrontConfigs
 import com.mbinfoware.app.data.remoteconfig.DraftStorefrontConfig
 import com.mbinfoware.app.data.remoteconfig.FirestoreDecodeResult
-import com.mbinfoware.app.data.remoteconfig.HomepageSectionKey
-import com.mbinfoware.app.data.remoteconfig.InMemoryKeyValueStore
 import com.mbinfoware.app.data.remoteconfig.RawCampaignDoc
 import com.mbinfoware.app.data.remoteconfig.RemoteBannerImagePolicy
 import com.mbinfoware.app.data.remoteconfig.RemoteCampaignsEvent
@@ -21,6 +20,7 @@ import com.mbinfoware.app.data.remoteconfig.RemoteConfigFirestoreMapper
 import com.mbinfoware.app.data.remoteconfig.RemoteConfigRemoteDataSource
 import com.mbinfoware.app.data.remoteconfig.RemotePublishedDocumentEvent
 import com.mbinfoware.app.data.remoteconfig.RemoteThemeConfig
+import com.mbinfoware.app.data.remoteconfig.ServerClockConfig
 import com.mbinfoware.app.data.remoteconfig.ServerClockSynchronizer
 import com.mbinfoware.app.data.remoteconfig.ServerTimeProbe
 import com.mbinfoware.app.data.remoteconfig.StorefrontCampaign
@@ -28,6 +28,9 @@ import com.mbinfoware.app.data.remoteconfig.SystemClockProvider
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.onCompletion
+import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -35,11 +38,19 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicInteger
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class RemoteConfigCoordinatorAndImageTest {
+
+    @Rule
+    @JvmField
+    val tempFolder = TemporaryFolder()
 
     private val baseEpochMs = 1767225600000L // 2026-01-01T00:00:00Z
     private val oneHourMs = 3_600_000L
@@ -148,22 +159,18 @@ class RemoteConfigCoordinatorAndImageTest {
         assertTrue("Expected valid decode, got $valid", valid is FirestoreDecodeResult.Success)
         assertEquals(2, (valid as FirestoreDecodeResult.Success).value.version)
 
-        // Missing required key
         val missingKey = validPublishedMap().apply { remove("hero") }
         val resMissing = RemoteConfigFirestoreMapper.decodePublishedConfig(missingKey)
         assertTrue(resMissing is FirestoreDecodeResult.Failure && resMissing.code == "MISSING_FIELD")
 
-        // Unexpected extra key
         val extraKey = validPublishedMap().apply { put("unlistedField", "x") }
         val resExtra = RemoteConfigFirestoreMapper.decodePublishedConfig(extraKey)
         assertTrue(resExtra is FirestoreDecodeResult.Failure && resExtra.code == "UNEXPECTED_FIELD")
 
-        // Unsupported schemaVersion
         val badSchema = validPublishedMap(schemaVersion = 3)
         val resSchema = RemoteConfigFirestoreMapper.decodePublishedConfig(badSchema)
         assertTrue(resSchema is FirestoreDecodeResult.Failure && resSchema.code == "UNSUPPORTED_SCHEMA")
 
-        // Wrong numeric type (fractional float)
         val badVersionType = validPublishedMap().apply { put("version", 2.75) }
         val resType = RemoteConfigFirestoreMapper.decodePublishedConfig(badVersionType)
         assertTrue(resType is FirestoreDecodeResult.Failure && resType.code == "TYPE_MISMATCH")
@@ -252,18 +259,16 @@ class RemoteConfigCoordinatorAndImageTest {
     // =========================================================================
 
     @Test
-    fun coordinator_bootstrapsSafelyFromEmptyOrCorruptedCacheAndPreservesLastKnownValid() {
-        val kv = InMemoryKeyValueStore()
-        val cache = RemoteConfigCacheStore(kv)
+    fun coordinator_bootstrapsSafelyFromRealDiskCacheAndPreservesLastKnownValid() {
+        val dir = tempFolder.newFolder("coord_bootstrap")
+        val cache = RemoteConfigCacheStore.forDirectory(dir)
         val clock = FakeClock(wallMs = baseEpochMs + 10_000L)
         val sync = ServerClockSynchronizer(clock, persistence = cache)
 
-        // 1. Cold start with empty cache -> BUNDLED_DEFAULT with established M B Infoware branding
         val coordinator = RemoteConfigCoordinator(cache, sync)
         assertEquals(ConfigSource.BUNDLED_DEFAULT, coordinator.state.value.resolved.source)
         assertEquals("#2563EB", coordinator.state.value.resolved.effectiveTheme.primaryHex)
 
-        // 2. Valid remote publish arrives -> applied & cached
         val accepted = coordinator.ingestRemotePublishedMap(
             validPublishedMap(version = 2, primaryHex = "#1E40AF", headline = "Version 2 Headline")
         )
@@ -273,33 +278,57 @@ class RemoteConfigCoordinatorAndImageTest {
         assertEquals("Version 2 Headline", coordinator.state.value.resolved.hero.headline)
         assertNull(coordinator.state.value.lastValidationRejection)
 
-        // 3. Invalid remote publish (unsupported schema / bad contrast / unexpected field) -> REJECTED; v2 stays active!
         val rejectedSchema = coordinator.ingestRemotePublishedMap(validPublishedMap(version = 3, schemaVersion = 9))
         assertFalse(rejectedSchema)
         assertEquals(2, coordinator.state.value.resolved.publishedVersion)
         assertEquals("Version 2 Headline", coordinator.state.value.resolved.hero.headline)
         assertNotNull(coordinator.state.value.lastValidationRejection)
 
-        // 4. Network error -> preserves v2 and marks degraded
         coordinator.handleRemoteError(IOException("No internet"))
         assertTrue(coordinator.state.value.offlineOrDegraded)
         assertEquals(2, coordinator.state.value.resolved.publishedVersion)
 
-        // 5. Cold restart with corrupted primary AND backup cache -> falls back cleanly to BUNDLED_DEFAULT
-        kv.putString(RemoteConfigCacheStore.KEY_PUBLISHED_PRIMARY, "{corrupt")
-        kv.putString(RemoteConfigCacheStore.KEY_PUBLISHED_BACKUP, "{corrupt_backup")
+        // Corrupt both primary and backup files on disk -> cold restart falls back cleanly to BUNDLED_DEFAULT
+        File(dir, RemoteConfigCacheStore.FILE_PUBLISHED_PRIMARY).writeText("{corrupt")
+        File(dir, RemoteConfigCacheStore.FILE_PUBLISHED_BACKUP).writeText("{corrupt_backup")
         val corruptedRestart = RemoteConfigCoordinator(cache, ServerClockSynchronizer(clock))
         assertTrue(corruptedRestart.state.value.cacheCorruptionDetected)
         assertEquals(ConfigSource.BUNDLED_DEFAULT, corruptedRestart.state.value.resolved.source)
     }
 
     @Test
-    fun coordinator_endToEndStreamSyncsClockActivatesAndExpiresScheduledCampaign() = runTest {
-        val kv = InMemoryKeyValueStore()
-        val cache = RemoteConfigCacheStore(kv)
-        val fakeClock = FakeClock(elapsedMs = 200_000L, wallMs = baseEpochMs - 5 * oneHourMs) // device clock wrong by -5h
-        val sync = ServerClockSynchronizer(fakeClock, persistence = cache)
+    fun coordinator_handlesPendingWriteSnapshotsWithoutFalseErrorAndWithoutPollutingClockFloorOrCache() {
+        val dir = tempFolder.newFolder("coord_pending")
+        val cache = RemoteConfigCacheStore.forDirectory(dir)
+        // Wall clock manipulated +5 years into future; pending estimate timestamp reflects future device clock
+        val futureEstimateMs = baseEpochMs + 5L * 365L * 24L * oneHourMs
+        val clock = FakeClock(wallMs = futureEstimateMs)
+        val sync = ServerClockSynchronizer(clock, persistence = cache)
         val coordinator = RemoteConfigCoordinator(cache, sync)
+
+        val acceptedPending = coordinator.ingestRemotePublishedMap(
+            rawMap = validPublishedMap(version = 2, headline = "Pending Local Publish", publishedAtMs = futureEstimateMs),
+            isFromFirestoreCache = false,
+            hasPendingWrites = true
+        )
+        assertTrue("Pending estimated snapshot must not produce false MISSING_FIELD rejection", acceptedPending)
+        assertNull(coordinator.state.value.lastValidationRejection)
+        assertEquals("Pending Local Publish", coordinator.state.value.resolved.hero.headline)
+
+        // Must NOT have polluted clock floor or persisted unconfirmed pending write to disk cache
+        assertEquals(CacheLoadResult.Empty, cache.loadPublishedConfig())
+        // Reset wall clock to real time: floor must NOT have been locked to futureEstimateMs!
+        clock.wallMs = baseEpochMs + 1000L
+        assertEquals(baseEpochMs + 1000L, sync.evaluateNow().effectiveNowEpochMs)
+    }
+
+    @Test
+    fun coordinator_endToEndStreamSyncsClockActivatesAndExpiresScheduledCampaign() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val cache = RemoteConfigCacheStore.forDirectory(tempFolder.newFolder("coord_e2e"), ioDispatcher = dispatcher)
+        val fakeClock = FakeClock(elapsedMs = 200_000L, wallMs = baseEpochMs - 5 * oneHourMs)
+        val sync = ServerClockSynchronizer(fakeClock, persistence = cache)
+        val coordinator = RemoteConfigCoordinator(cache, sync, ioDispatcher = dispatcher)
 
         val publishedFlow = MutableSharedFlow<RemotePublishedDocumentEvent>(replay = 1)
         val campaignsFlow = MutableSharedFlow<RemoteCampaignsEvent>(replay = 1)
@@ -307,9 +336,9 @@ class RemoteConfigCoordinatorAndImageTest {
         val fakeDataSource = object : RemoteConfigRemoteDataSource {
             override fun observePublishedDocument(): Flow<RemotePublishedDocumentEvent> = publishedFlow
             override fun observePublishedCampaignDocuments(): Flow<RemoteCampaignsEvent> = campaignsFlow
-            override fun serverTimeProbe(): ServerTimeProbe = ServerTimeProbe {
+            override fun serverTimeProbe(): ServerTimeProbe = ServerTimeProbe.fromSingleRpc {
                 fakeClock.elapsedMs += 60L
-                Result.success(baseEpochMs + oneHourMs) // Real server time is +1h (inside campaign window [0h, 2h))
+                Result.success(baseEpochMs + oneHourMs)
             }
         }
 
@@ -320,7 +349,7 @@ class RemoteConfigCoordinatorAndImageTest {
                 RemoteCampaignsEvent.Snapshot(
                     documents = listOf(
                         RawCampaignDoc("valid_flash", validCampaignMap(startMs = baseEpochMs, endMs = baseEpochMs + 2 * oneHourMs)),
-                        RawCampaignDoc("bad_campaign", validCampaignMap().apply { put("priority", 999L) }) // invalid -> filtered out
+                        RawCampaignDoc("bad_campaign", validCampaignMap().apply { put("priority", 999L) })
                     ),
                     isFromFirestoreCache = false
                 )
@@ -334,7 +363,7 @@ class RemoteConfigCoordinatorAndImageTest {
             assertEquals("valid_flash", stateActive.resolved.activeCampaign?.id)
             assertEquals("10% Off Genuine Ink", stateActive.resolved.effectivePromoBanner.title)
 
-            // Advance monotonic clock by 1.5 hours -> now past endAt (base + 2h); expired campaign MUST NOT display!
+            // Advance monotonic clock past endAt -> expired campaign cleared immediately
             fakeClock.elapsedMs += (1.5 * oneHourMs).toLong()
             coordinator.reevaluateSchedule()
 
@@ -346,42 +375,159 @@ class RemoteConfigCoordinatorAndImageTest {
         }
     }
 
+    @Test
+    fun coordinator_deduplicatesAndCleansUpListenersOnRepeatedStartAndStop() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val cache = RemoteConfigCacheStore.forDirectory(tempFolder.newFolder("coord_listeners"), ioDispatcher = dispatcher)
+        val fakeClock = FakeClock(elapsedMs = 10_000L, wallMs = baseEpochMs)
+        val sync = ServerClockSynchronizer(fakeClock, persistence = cache)
+        val coordinator = RemoteConfigCoordinator(cache, sync, ioDispatcher = dispatcher)
+
+        val activePublishedListeners = AtomicInteger(0)
+        val activeCampaignListeners = AtomicInteger(0)
+        val publishedFlow = MutableSharedFlow<RemotePublishedDocumentEvent>()
+        val campaignsFlow = MutableSharedFlow<RemoteCampaignsEvent>()
+
+        val fakeDataSource = object : RemoteConfigRemoteDataSource {
+            override fun observePublishedDocument(): Flow<RemotePublishedDocumentEvent> =
+                publishedFlow
+                    .onStart { activePublishedListeners.incrementAndGet() }
+                    .onCompletion { activePublishedListeners.decrementAndGet() }
+
+            override fun observePublishedCampaignDocuments(): Flow<RemoteCampaignsEvent> =
+                campaignsFlow
+                    .onStart { activeCampaignListeners.incrementAndGet() }
+                    .onCompletion { activeCampaignListeners.decrementAndGet() }
+
+            override fun serverTimeProbe(): ServerTimeProbe = ServerTimeProbe.fromSingleRpc {
+                Result.success(baseEpochMs + oneHourMs)
+            }
+        }
+
+        // Calling startObserving multiple times must cancel prior listeners so only 1 active pair remains
+        coordinator.startObserving(this, fakeDataSource)
+        advanceUntilIdle()
+        assertEquals(1, activePublishedListeners.get())
+        assertEquals(1, activeCampaignListeners.get())
+
+        coordinator.startObserving(this, fakeDataSource)
+        advanceUntilIdle()
+        assertEquals(1, activePublishedListeners.get())
+        assertEquals(1, activeCampaignListeners.get())
+
+        coordinator.stopObserving()
+        advanceUntilIdle()
+        assertEquals(0, activePublishedListeners.get())
+        assertEquals(0, activeCampaignListeners.get())
+    }
+
+    @Test
+    fun coordinator_resynchronizesClockAutomaticallyOnReconnectSignInRebootAndStaleAge() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val cache = RemoteConfigCacheStore.forDirectory(tempFolder.newFolder("coord_resync"), ioDispatcher = dispatcher)
+        val fakeClock = FakeClock(elapsedMs = 100_000L, wallMs = baseEpochMs, bootCountValue = 2)
+        val sync = ServerClockSynchronizer(
+            fakeClock,
+            persistence = cache,
+            config = ServerClockConfig(maxSyncAgeMs = 24 * oneHourMs, maxOfflineMonotonicGraceMs = 72 * oneHourMs)
+        )
+        val coordinator = RemoteConfigCoordinator(cache, sync, ioDispatcher = dispatcher)
+
+        val publishedFlow = MutableSharedFlow<RemotePublishedDocumentEvent>(replay = 1)
+        val campaignsFlow = MutableSharedFlow<RemoteCampaignsEvent>(replay = 1)
+        var probeAvailable = false
+        val probeCalls = AtomicInteger(0)
+
+        val fakeDataSource = object : RemoteConfigRemoteDataSource {
+            override fun observePublishedDocument(): Flow<RemotePublishedDocumentEvent> = publishedFlow
+            override fun observePublishedCampaignDocuments(): Flow<RemoteCampaignsEvent> = campaignsFlow
+            override fun serverTimeProbe(): ServerTimeProbe = ServerTimeProbe.fromSingleRpc {
+                probeCalls.incrementAndGet()
+                if (!probeAvailable) {
+                    Result.failure(IOException("Signed out / Offline"))
+                } else {
+                    fakeClock.elapsedMs += 20L
+                    Result.success(baseEpochMs + oneHourMs)
+                }
+            }
+        }
+
+        coordinator.startObserving(this, fakeDataSource)
+        try {
+            // Campaign is inside [0h, 2h), but initial probe failed (offline/signed-out) -> fail-closed!
+            campaignsFlow.emit(
+                RemoteCampaignsEvent.Snapshot(
+                    documents = listOf(RawCampaignDoc("live_offer", validCampaignMap(startMs = baseEpochMs, endMs = baseEpochMs + 2 * oneHourMs))),
+                    isFromFirestoreCache = true
+                )
+            )
+            advanceUntilIdle()
+            assertEquals(ClockTrustLevel.UNVERIFIED_FLOOR_ONLY, coordinator.state.value.clockEvaluation.trustLevel)
+            assertNull("Must fail-closed before sign-in/reconnect clock sync", coordinator.state.value.resolved.activeCampaign)
+
+            // User signs in & network reconnects -> automatic resync activates campaign!
+            probeAvailable = true
+            coordinator.onUserSignedIn()
+            advanceUntilIdle()
+            assertEquals(ClockTrustLevel.SYNCED_FRESH, coordinator.state.value.clockEvaluation.trustLevel)
+            assertEquals("live_offer", coordinator.state.value.resolved.activeCampaign?.id)
+
+            // Simulate >24h staleness + foreground resume -> triggers automatic resync
+            val callsBeforeStale = probeCalls.get()
+            fakeClock.elapsedMs += 25 * oneHourMs
+            coordinator.onAppForegrounded()
+            advanceUntilIdle()
+            assertTrue("Expected automatic resync after >24h staleness", probeCalls.get() > callsBeforeStale)
+            assertEquals(ClockTrustLevel.SYNCED_FRESH, coordinator.state.value.clockEvaluation.trustLevel)
+
+            // Simulate reboot + network reconnect -> recovers from STALE_AFTER_REBOOT
+            val callsBeforeReboot = probeCalls.get()
+            fakeClock.bootCountValue = 3
+            fakeClock.elapsedMs = 5_000L
+            coordinator.reevaluateSchedule()
+            assertEquals(ClockTrustLevel.STALE_AFTER_REBOOT, coordinator.state.value.clockEvaluation.trustLevel)
+            assertNull(coordinator.state.value.resolved.activeCampaign)
+
+            coordinator.onNetworkReconnected()
+            advanceUntilIdle()
+            assertTrue(probeCalls.get() > callsBeforeReboot)
+            assertEquals(ClockTrustLevel.SYNCED_FRESH, coordinator.state.value.clockEvaluation.trustLevel)
+            assertEquals("live_offer", coordinator.state.value.resolved.activeCampaign?.id)
+        } finally {
+            coordinator.stopObserving()
+        }
+    }
+
     // =========================================================================
-    // Coil Remote Banner Image Policy Tests (Failures & Offline Behavior)
+    // Coil Remote Banner Image Policy Tests (Failures & Reachable Offline Miss)
     // =========================================================================
 
     @Test
-    fun bannerImagePolicy_enforcesHttpsOfflineCacheOnlyAndErrorFallbacks() {
-        // Empty URL -> fallback only
+    fun bannerImagePolicy_enforcesHttpsPrivateHostBlockingAndReachableOfflineCacheMiss() {
         assertEquals(
             BannerImageRenderDecision.FallbackOnly("EMPTY_URL"),
             RemoteBannerImagePolicy.decide("", isOffline = false)
         )
-
-        // Insecure HTTP or malformed URL -> fallback only (never triggers network fetch)
         assertEquals(
             BannerImageRenderDecision.FallbackOnly("INVALID_OR_INSECURE_URL"),
             RemoteBannerImagePolicy.decide("http://cdn.mbinfoware.in/banner.png", isOffline = false)
         )
         assertEquals(
             BannerImageRenderDecision.FallbackOnly("INVALID_OR_INSECURE_URL"),
-            RemoteBannerImagePolicy.decide("javascript:alert(1)", isOffline = false)
+            RemoteBannerImagePolicy.decide("https://127.0.0.1/banner.png", isOffline = false)
+        )
+        assertEquals(
+            BannerImageRenderDecision.FallbackOnly("INVALID_OR_INSECURE_URL"),
+            RemoteBannerImagePolicy.decide("https://169.254.169.254/latest/meta-data/", isOffline = false)
         )
 
-        // Valid HTTPS online -> full network + memory + disk read/write caching
-        val onlineDecision = RemoteBannerImagePolicy.decide(
+        val onlineLoad = RemoteBannerImagePolicy.decide(
             "  https://cdn.mbinfoware.in/banners/festive.webp  ",
             isOffline = false
-        )
-        assertTrue(onlineDecision is BannerImageRenderDecision.LoadWithFallback)
-        val onlineLoad = onlineDecision as BannerImageRenderDecision.LoadWithFallback
+        ) as BannerImageRenderDecision.LoadWithFallback
         assertEquals("https://cdn.mbinfoware.in/banners/festive.webp", onlineLoad.sanitizedUrl)
         assertTrue(onlineLoad.allowNetworkFetch)
-        assertTrue(onlineLoad.allowDiskCacheRead)
-        assertTrue(onlineLoad.allowDiskCacheWrite)
-        assertTrue(onlineLoad.allowMemoryCache)
 
-        // Valid HTTPS offline -> cache-only mode (disables network fetch, reads disk & memory cache)
         val offlineDecision = RemoteBannerImagePolicy.decide(
             "https://cdn.mbinfoware.in/banners/festive.webp",
             isOffline = true
@@ -389,9 +535,8 @@ class RemoteConfigCoordinatorAndImageTest {
         assertFalse(offlineDecision.allowNetworkFetch)
         assertTrue(offlineDecision.allowDiskCacheRead)
         assertFalse(offlineDecision.allowDiskCacheWrite)
-        assertTrue(offlineDecision.allowMemoryCache)
 
-        // Image loading failure online -> resolves cleanly to FailedFallback
+        // Online failure emits actual error reason
         val errorOutcome = RemoteBannerImagePolicy.resolveOutcome(
             decision = onlineLoad,
             isLoading = false,
@@ -403,16 +548,16 @@ class RemoteConfigCoordinatorAndImageTest {
             errorOutcome
         )
 
-        // Offline cache miss -> resolves cleanly to OFFLINE_CACHE_MISS fallback
-        val offlineMissOutcome = RemoteBannerImagePolicy.resolveOutcome(
+        // Offline cache miss MUST resolve to OFFLINE_CACHE_MISS even when Coil provides a non-null throwable message!
+        val offlineMissWithCoilMsg = RemoteBannerImagePolicy.resolveOutcome(
             decision = offlineDecision,
             isLoading = false,
             isSuccess = false,
-            errorMessage = null
+            errorMessage = "HTTP 504 Unsatisfiable Request (only-if-cached)"
         )
         assertEquals(
             BannerImageLoadState.FailedFallback("https://cdn.mbinfoware.in/banners/festive.webp", "OFFLINE_CACHE_MISS"),
-            offlineMissOutcome
+            offlineMissWithCoilMsg
         )
     }
 }

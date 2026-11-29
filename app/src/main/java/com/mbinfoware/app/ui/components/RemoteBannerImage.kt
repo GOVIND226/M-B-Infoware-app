@@ -20,10 +20,18 @@ import coil.request.ImageRequest
 import com.mbinfoware.app.data.remoteconfig.BannerImageLoadState
 import com.mbinfoware.app.data.remoteconfig.BannerImageRenderDecision
 import com.mbinfoware.app.data.remoteconfig.RemoteBannerImagePolicy
+import com.mbinfoware.app.data.remoteconfig.RemoteBannerNetworkSecurity
 import java.io.File
 
 /**
- * Factory for a bounded, disk-and-memory cached Coil [ImageLoader] dedicated to remote storefront banners.
+ * Factory for a hardened, disk-and-memory cached Coil [ImageLoader] dedicated to remote storefront banners.
+ *
+ * Security & offline properties:
+ * - Dedicated [RemoteBannerNetworkSecurity.createProductionClient] OkHttpClient:
+ *   redirects disabled & rejected, HTTPS-only, DNS + connected peer IP SSRF protection,
+ *   bounded timeouts, and 5 MiB max response size enforcement.
+ * - `.respectCacheHeaders(false)` so previously fetched banners remain displayable offline even
+ *   after CDN `Cache-Control` freshness windows expire.
  */
 object RemoteBannerImageLoaderFactory {
     @Volatile
@@ -37,6 +45,7 @@ object RemoteBannerImageLoaderFactory {
 
     private fun buildLoader(appContext: Context): ImageLoader {
         return ImageLoader.Builder(appContext)
+            .okHttpClient { RemoteBannerNetworkSecurity.createProductionClient() }
             .memoryCache {
                 MemoryCache.Builder(appContext)
                     .maxSizePercent(RemoteBannerImagePolicy.MEMORY_CACHE_MAX_PERCENT)
@@ -48,7 +57,7 @@ object RemoteBannerImageLoaderFactory {
                     .maxSizeBytes(RemoteBannerImagePolicy.DISK_CACHE_MAX_BYTES)
                     .build()
             }
-            .respectCacheHeaders(true)
+            .respectCacheHeaders(false)
             .crossfade(true)
             .build()
     }
@@ -58,8 +67,9 @@ object RemoteBannerImageLoaderFactory {
  * Reusable Coil-powered remote banner image component (ready for Stage 3 integration).
  *
  * Guarantees:
- * - Only loads validated HTTPS URLs ([RemoteBannerImagePolicy]).
- * - Reads cached images when offline without blocking on network timeouts.
+ * - Only loads validated public-host HTTPS URLs ([RemoteBannerImagePolicy]).
+ * - Uses hardened OkHttpClient (no redirects, no private/loopback SSRF, bounded timeouts & 5 MiB cap).
+ * - Reads cached images when offline without blocking on network timeouts or expired cache headers.
  * - Seamlessly renders [fallbackContent] whenever URL is empty/invalid, while loading,
  *   or if image fetching/decoding fails.
  */

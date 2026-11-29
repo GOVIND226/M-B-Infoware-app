@@ -3,14 +3,17 @@ package com.mbinfoware.app.data.remoteconfig
 import java.security.MessageDigest
 
 /**
- * Pure-Kotlin strict RFC-8259 JSON AST + parser/serializer + integrity envelope codec.
+ * Pure-Kotlin strict RFC-8259 JSON AST + parser/serializer + local checksum envelope codec.
  *
  * Avoids `org.json` Android stub limitations on pure JVM tests and enforces:
+ * - Strict payload size bound ([RemoteConfigJsonCodec.MAX_JSON_PAYLOAD_CHARS])
  * - Strict syntax checking (no trailing tokens, no duplicate keys, bounded depth)
  * - Strict field allowlisting (rejects both missing required fields AND unexpected extra fields)
- * - Strict type validation (rejects wrong types and fractional numbers for integer fields)
+ * - Strict type validation (rejects wrong types, explicit nulls on absent-only fields, and fractional numbers for integer fields)
  * - Full [RemoteConfigValidator] verification before accepting any parsed model
- * - SHA-256 payload checksum verification for tamper/corruption detection in local cache
+ * - Unkeyed SHA-256 payload checksum verification for **accidental-corruption and partial-write detection**
+ *   in local cache files (NOT cryptographic authenticity or tamper resistance against an adversary
+ *   with local disk write access).
  */
 sealed class JsonValue {
     data class Obj(val entries: Map<String, JsonValue>) : JsonValue()
@@ -47,6 +50,9 @@ object RemoteConfigJsonCodec {
 
     private const val MAX_NESTING_DEPTH = 32
     private const val ENVELOPE_FORMAT_VERSION = 1
+
+    /** Hard ceiling on raw JSON input length (256 KiB of UTF-16 chars) to prevent memory exhaustion. */
+    const val MAX_JSON_PAYLOAD_CHARS = 256 * 1024
 
     private val PUBLISHED_ALLOWED_KEYS = setOf(
         "schemaVersion", "version", "actionType", "rolledBackFromVersion",
@@ -114,6 +120,12 @@ object RemoteConfigJsonCodec {
         stringify(publishedToJson(config))
 
     fun decodePublishedConfig(json: String): JsonParseResult<PublishedStorefrontConfig> {
+        if (json.length > MAX_JSON_PAYLOAD_CHARS) {
+            return JsonParseResult.Failure(
+                code = "PAYLOAD_TOO_LARGE",
+                message = "JSON payload length (${json.length}) exceeds maximum allowed size ($MAX_JSON_PAYLOAD_CHARS)."
+            )
+        }
         val root = parseRawJson(json) ?: return JsonParseResult.Failure("MALFORMED_JSON", "Malformed JSON syntax.")
         return try {
             val obj = expectObj(root, "root")
@@ -138,6 +150,12 @@ object RemoteConfigJsonCodec {
         stringify(JsonValue.Arr(campaigns.map { campaignToJson(it) }))
 
     fun decodeCampaigns(json: String): JsonParseResult<List<StorefrontCampaign>> {
+        if (json.length > MAX_JSON_PAYLOAD_CHARS) {
+            return JsonParseResult.Failure(
+                code = "PAYLOAD_TOO_LARGE",
+                message = "Campaign JSON payload length (${json.length}) exceeds maximum allowed size ($MAX_JSON_PAYLOAD_CHARS)."
+            )
+        }
         val root = parseRawJson(json) ?: return JsonParseResult.Failure("MALFORMED_JSON", "Malformed JSON syntax.")
         return try {
             val arr = expectArr(root, "campaigns")
@@ -173,6 +191,12 @@ object RemoteConfigJsonCodec {
         )
 
     fun decodeClockSnapshot(json: String): JsonParseResult<ClockSyncSnapshot> {
+        if (json.length > MAX_JSON_PAYLOAD_CHARS) {
+            return JsonParseResult.Failure(
+                code = "PAYLOAD_TOO_LARGE",
+                message = "Clock snapshot JSON exceeds maximum allowed size."
+            )
+        }
         val root = parseRawJson(json) ?: return JsonParseResult.Failure("MALFORMED_JSON", "Malformed clock snapshot JSON.")
         return try {
             val obj = expectObj(root, "clockSnapshot")
@@ -200,7 +224,11 @@ object RemoteConfigJsonCodec {
     }
 
     /**
-     * Wraps a canonical JSON payload inside an integrity envelope with SHA-256 verification.
+     * Wraps a canonical JSON payload inside a local checksum envelope with an unkeyed SHA-256 digest.
+     *
+     * Security note: An unkeyed SHA-256 digest detects **accidental storage corruption, bit-flips,
+     * and truncated writes** only. It does NOT provide cryptographic authenticity or tamper resistance
+     * against a local attacker who can overwrite both the payload and the digest on disk.
      */
     fun wrapWithIntegrityEnvelope(payloadJson: String): String {
         val checksum = sha256Hex(payloadJson)
@@ -215,10 +243,19 @@ object RemoteConfigJsonCodec {
     }
 
     /**
-     * Verifies integrity envelope syntax, formatVersion, and SHA-256 checksum before returning inner payload JSON.
+     * Verifies local checksum envelope syntax, formatVersion, and unkeyed SHA-256 digest before
+     * returning the inner payload JSON. Protects against accidental corruption or partial writes.
      */
     fun unwrapIntegrityEnvelope(envelopeJson: String): JsonParseResult<String> {
-        val root = parseRawJson(envelopeJson)
+        // Allow small overhead for envelope wrapper + JSON string escaping over MAX_JSON_PAYLOAD_CHARS
+        val maxEnvelopeChars = MAX_JSON_PAYLOAD_CHARS * 2 + 1024
+        if (envelopeJson.length > maxEnvelopeChars) {
+            return JsonParseResult.Failure(
+                code = "PAYLOAD_TOO_LARGE",
+                message = "Cache envelope exceeds maximum allowed size."
+            )
+        }
+        val root = parseRawJson(envelopeJson, maxChars = maxEnvelopeChars)
             ?: return JsonParseResult.Failure("MALFORMED_ENVELOPE", "Cache envelope JSON is malformed.")
         return try {
             val obj = expectObj(root, "envelope")
@@ -229,9 +266,12 @@ object RemoteConfigJsonCodec {
             }
             val expectedHash = requireString(obj, "sha256", "envelope")
             val payload = requireString(obj, "payload", "envelope")
+            if (payload.length > MAX_JSON_PAYLOAD_CHARS) {
+                return JsonParseResult.Failure("PAYLOAD_TOO_LARGE", "Envelope inner payload exceeds maximum allowed size.")
+            }
             val actualHash = sha256Hex(payload)
             if (!expectedHash.equals(actualHash, ignoreCase = true)) {
-                return JsonParseResult.Failure("CHECKSUM_MISMATCH", "Cached payload failed SHA-256 integrity verification.")
+                return JsonParseResult.Failure("CHECKSUM_MISMATCH", "Cached payload failed SHA-256 corruption check.")
             }
             JsonParseResult.Success(payload)
         } catch (e: JsonFormatException) {
@@ -287,7 +327,7 @@ object RemoteConfigJsonCodec {
         val actionType = ConfigPublishAction.fromWireValueOrNull(actionRaw)
             ?: throw JsonFormatException("INVALID_ENUM", "Unknown actionType '$actionRaw'.")
 
-        val rolledBackFrom = optionalNullableInt(obj, "rolledBackFromVersion", "published")
+        val rolledBackFrom = optionalStrictInt(obj, "rolledBackFromVersion", "published")
         val changeSummary = requireString(obj, "changeSummary", "published")
         val publishedByUid = requireString(obj, "publishedByUid", "published")
         val publishedByEmail = requireString(obj, "publishedByEmail", "published")
@@ -363,11 +403,13 @@ object RemoteConfigJsonCodec {
         val routeRaw = requireString(obj, "bannerActionRoute", path)
         val route = BannerActionRoute.fromWireValueOrNull(routeRaw)
             ?: throw JsonFormatException("INVALID_ENUM", "$path.bannerActionRoute unknown value '$routeRaw'.")
-        val themeOverrideVal = obj.entries["themeOverride"]
-        val themeOverride = when (themeOverrideVal) {
-            null, JsonValue.Null -> null
-            is JsonValue.Obj -> parseThemeObj(themeOverrideVal, "$path.themeOverride")
-            else -> throw JsonFormatException("TYPE_MISMATCH", "$path.themeOverride must be an object.")
+        val themeOverride = if ("themeOverride" in obj.entries) {
+            when (val themeOverrideVal = obj.entries["themeOverride"]) {
+                is JsonValue.Obj -> parseThemeObj(themeOverrideVal, "$path.themeOverride")
+                else -> throw JsonFormatException("TYPE_MISMATCH", "$path.themeOverride must be an object (omit field when unused).")
+            }
+        } else {
+            null
         }
 
         return StorefrontCampaign(
@@ -545,11 +587,13 @@ object RemoteConfigJsonCodec {
         return num.asExactIntOrNull() ?: throw JsonFormatException("TYPE_MISMATCH", "$path.$key must be an exact 32-bit integer.")
     }
 
-    private fun optionalNullableInt(obj: JsonValue.Obj, key: String, path: String): Int? {
-        val v = obj.entries[key] ?: return null
-        if (v is JsonValue.Null) return null
-        val num = v as? JsonValue.Num ?: throw JsonFormatException("TYPE_MISMATCH", "$path.$key must be an integer or null.")
-        return num.asExactIntOrNull() ?: throw JsonFormatException("TYPE_MISMATCH", "$path.$key must be an exact 32-bit integer.")
+    private fun optionalStrictInt(obj: JsonValue.Obj, key: String, path: String): Int? {
+        if (key !in obj.entries) return null
+        val v = obj.entries[key]
+        val num = v as? JsonValue.Num
+            ?: throw JsonFormatException("TYPE_MISMATCH", "$path.$key must be an integer (omit field when unused).")
+        return num.asExactIntOrNull()
+            ?: throw JsonFormatException("TYPE_MISMATCH", "$path.$key must be an exact 32-bit integer.")
     }
 
     private fun requireLong(obj: JsonValue.Obj, key: String, path: String): Long {
@@ -565,14 +609,15 @@ object RemoteConfigJsonCodec {
     // Pure-Kotlin RFC-8259 JSON Parser & Serializer
     // =========================================================================
 
-    internal fun parseRawJson(input: String): JsonValue? {
+    internal fun parseRawJson(input: String, maxChars: Int = MAX_JSON_PAYLOAD_CHARS): JsonValue? {
+        if (input.length > maxChars) return null
         val parser = StrictJsonParser(input)
         return try {
             val value = parser.parseValue(0)
             parser.skipWhitespace()
             if (!parser.isAtEnd()) return null
             value
-        } catch (_: Throwable) {
+        } catch (_: Exception) {
             null
         }
     }

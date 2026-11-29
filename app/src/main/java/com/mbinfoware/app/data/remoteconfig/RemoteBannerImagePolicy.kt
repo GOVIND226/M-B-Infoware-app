@@ -4,10 +4,10 @@ package com.mbinfoware.app.data.remoteconfig
  * Pure-Kotlin decision and state policy for loading remote promotional banner images via Coil.
  *
  * Enforces:
- * - Strict HTTPS-only URL gating before issuing any Coil image request
+ * - Strict public-host HTTPS-only URL gating before issuing any Coil image request
  * - Offline cache-only mode (reads memory/disk cache without hanging on network fetches)
  * - Clean fallback to branded solid/gradient banner surfaces on invalid URL, network error,
- *   decode failure, or offline cache miss
+ *   redirect/security rejection, decode failure, or offline cache miss
  */
 sealed class BannerImageRenderDecision {
     data class FallbackOnly(val reason: String) : BannerImageRenderDecision()
@@ -36,6 +36,7 @@ object RemoteBannerImagePolicy {
     const val MEMORY_CACHE_MAX_PERCENT = 0.15
     const val MAX_DECODE_WIDTH_PX = 1440
     const val MAX_DECODE_HEIGHT_PX = 720
+    const val MAX_RESPONSE_BYTES = RemoteBannerNetworkSecurity.MAX_BANNER_RESPONSE_BYTES
 
     /**
      * Determines whether a remote banner URL should be requested via Coil and under what cache policies.
@@ -63,6 +64,11 @@ object RemoteBannerImagePolicy {
     /**
      * Maps a Coil painter outcome to an explicit [BannerImageLoadState] ensuring failures
      * and offline cache misses always settle into a clean fallback state.
+     *
+     * When `decision.allowNetworkFetch` is false (offline cache-only mode) and the load did not
+     * succeed, Coil always provides a non-null throwable message (e.g. `HttpException` or
+     * cache-miss exception). Checking `!decision.allowNetworkFetch` BEFORE `errorMessage != null`
+     * ensures `OFFLINE_CACHE_MISS` is reliably emitted instead of being shadowed.
      */
     fun resolveOutcome(
         decision: BannerImageRenderDecision,
@@ -75,13 +81,13 @@ object RemoteBannerImagePolicy {
             is BannerImageRenderDecision.LoadWithFallback -> when {
                 isSuccess -> BannerImageLoadState.Loaded(decision.sanitizedUrl)
                 isLoading -> BannerImageLoadState.Loading(decision.sanitizedUrl)
-                errorMessage != null -> BannerImageLoadState.FailedFallback(
-                    url = decision.sanitizedUrl,
-                    reason = errorMessage
-                )
                 !decision.allowNetworkFetch -> BannerImageLoadState.FailedFallback(
                     url = decision.sanitizedUrl,
                     reason = "OFFLINE_CACHE_MISS"
+                )
+                !errorMessage.isNullOrBlank() -> BannerImageLoadState.FailedFallback(
+                    url = decision.sanitizedUrl,
+                    reason = errorMessage
                 )
                 else -> BannerImageLoadState.FailedFallback(
                     url = decision.sanitizedUrl,

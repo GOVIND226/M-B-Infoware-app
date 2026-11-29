@@ -22,7 +22,7 @@ private class MapperException(val code: String, message: String) : IllegalArgume
  * Read path guarantees:
  * - Safe numeric coercion (no unsafe `as Long` / `as Int` casts).
  * - Strict field allowlisting (rejects missing required fields AND unexpected extra fields).
- * - Rejects unsupported `schemaVersion` values.
+ * - Rejects unsupported `schemaVersion` values and explicit `null` on absent-only optional keys.
  * - Full [RemoteConfigValidator] verification before returning [FirestoreDecodeResult.Success].
  *
  * Write path guarantees:
@@ -30,6 +30,9 @@ private class MapperException(val code: String, message: String) : IllegalArgume
  * - Never writes `"id"` into document payloads.
  * - Uses [FieldValue.serverTimestamp] for server-managed timestamps.
  * - Strips null optional fields via `.filterValues { it != null }`.
+ * - Dedicated rollback write mappers ([toRollbackPublishedWriteMap], [toRollbackHistoryWriteMap])
+ *   preserve exact historical core fields verbatim (without trimming strings or uppercasing hex)
+ *   so Stage 1 `firestore.rules` `matchesRollbackTarget(incoming())` deep equality always holds.
  */
 object RemoteConfigFirestoreMapper {
 
@@ -94,7 +97,7 @@ object RemoteConfigFirestoreMapper {
             val actionRaw = requireString(data, "actionType", "published")
             val actionType = ConfigPublishAction.fromWireValueOrNull(actionRaw)
                 ?: throw MapperException("INVALID_ENUM", "Unknown actionType '$actionRaw'.")
-            val rolledBackFrom = optionalInt(data, "rolledBackFromVersion", "published")
+            val rolledBackFrom = optionalStrictInt(data, "rolledBackFromVersion", "published")
 
             val model = PublishedStorefrontConfig(
                 core = core,
@@ -156,10 +159,17 @@ object RemoteConfigFirestoreMapper {
             checkExactKeys(data, HISTORY_REQUIRED_KEYS, HISTORY_ALLOWED_KEYS, "history/$documentId")
             val core = decodeCoreFields(data, "history/$documentId")
             val version = requireInt(data, "version", "history/$documentId")
+            val expectedDocId = "v_$version"
+            if (documentId != expectedDocId) {
+                throw MapperException(
+                    "INVALID_HISTORY_DOC_ID",
+                    "History document ID '$documentId' does not match expected '$expectedDocId'."
+                )
+            }
             val actionRaw = requireString(data, "actionType", "history/$documentId")
             val actionType = ConfigPublishAction.fromWireValueOrNull(actionRaw)
                 ?: throw MapperException("INVALID_ENUM", "Unknown actionType '$actionRaw'.")
-            val rolledBackFrom = optionalInt(data, "rolledBackFromVersion", "history/$documentId")
+            val rolledBackFrom = optionalStrictInt(data, "rolledBackFromVersion", "history/$documentId")
             val publishedAt = requireTimestampEpochMs(data, "publishedAt", "history/$documentId")
 
             val entry = ConfigHistoryEntry(
@@ -211,9 +221,11 @@ object RemoteConfigFirestoreMapper {
             val route = BannerActionRoute.fromWireValueOrNull(routeRaw)
                 ?: throw MapperException("INVALID_ENUM", "Unknown bannerActionRoute '$routeRaw'.")
             val applyOverride = requireBool(data, "applyThemeOverride", "campaigns/$documentId")
-            val rawOverride = data["themeOverride"]
-            val themeOverride = if (rawOverride != null) {
-                decodeThemeMap(requireMap(data, "themeOverride", "campaigns/$documentId"), "campaigns/$documentId.themeOverride")
+            val themeOverride = if ("themeOverride" in data) {
+                decodeThemeMap(
+                    requireMap(data, "themeOverride", "campaigns/$documentId"),
+                    "campaigns/$documentId.themeOverride"
+                )
             } else {
                 null
             }
@@ -267,7 +279,8 @@ object RemoteConfigFirestoreMapper {
         changeSummary: String,
         publishedByUid: String,
         publishedByEmail: String,
-        existingCreatedAt: Any? = null
+        existingCreatedAt: Any? = null,
+        preserveExactCore: Boolean = (actionType == ConfigPublishAction.ROLLBACK)
     ): Map<String, Any> {
         val raw = linkedMapOf<String, Any?>(
             "schemaVersion" to core.schemaVersion,
@@ -277,10 +290,10 @@ object RemoteConfigFirestoreMapper {
             "changeSummary" to changeSummary.trim(),
             "publishedByUid" to publishedByUid,
             "publishedByEmail" to publishedByEmail,
-            "theme" to toThemeMap(core.theme),
-            "hero" to toHeroMap(core.hero),
-            "promoBanner" to toPromoBannerMap(core.promoBanner),
-            "featureFlags" to toFeatureFlagsMap(core.featureFlags),
+            "theme" to if (preserveExactCore) toExactThemeMap(core.theme) else toNormalizedThemeMap(core.theme),
+            "hero" to if (preserveExactCore) toExactHeroMap(core.hero) else toNormalizedHeroMap(core.hero),
+            "promoBanner" to if (preserveExactCore) toExactPromoBannerMap(core.promoBanner) else toNormalizedPromoBannerMap(core.promoBanner),
+            "featureFlags" to if (preserveExactCore) toExactFeatureFlagsMap(core.featureFlags) else toNormalizedFeatureFlagsMap(core.featureFlags),
             "homepageSections" to core.homepageSections.map { it.wireValue },
             "publishedAt" to FieldValue.serverTimestamp(),
             "createdAt" to (existingCreatedAt ?: FieldValue.serverTimestamp()),
@@ -296,7 +309,8 @@ object RemoteConfigFirestoreMapper {
         rolledBackFromVersion: Int?,
         changeSummary: String,
         publishedByUid: String,
-        publishedByEmail: String
+        publishedByEmail: String,
+        preserveExactCore: Boolean = (actionType == ConfigPublishAction.ROLLBACK)
     ): Map<String, Any> {
         val raw = linkedMapOf<String, Any?>(
             "schemaVersion" to core.schemaVersion,
@@ -306,15 +320,63 @@ object RemoteConfigFirestoreMapper {
             "changeSummary" to changeSummary.trim(),
             "publishedByUid" to publishedByUid,
             "publishedByEmail" to publishedByEmail,
-            "theme" to toThemeMap(core.theme),
-            "hero" to toHeroMap(core.hero),
-            "promoBanner" to toPromoBannerMap(core.promoBanner),
-            "featureFlags" to toFeatureFlagsMap(core.featureFlags),
+            "theme" to if (preserveExactCore) toExactThemeMap(core.theme) else toNormalizedThemeMap(core.theme),
+            "hero" to if (preserveExactCore) toExactHeroMap(core.hero) else toNormalizedHeroMap(core.hero),
+            "promoBanner" to if (preserveExactCore) toExactPromoBannerMap(core.promoBanner) else toNormalizedPromoBannerMap(core.promoBanner),
+            "featureFlags" to if (preserveExactCore) toExactFeatureFlagsMap(core.featureFlags) else toNormalizedFeatureFlagsMap(core.featureFlags),
             "homepageSections" to core.homepageSections.map { it.wireValue },
             "publishedAt" to FieldValue.serverTimestamp()
         )
         return raw.filterValues { it != null }.mapValues { it.value!! }
     }
+
+    /**
+     * Builds the exact `/app_config/published` rollback write payload preserving every historical
+     * `core` field verbatim (no string trimming or hex uppercasing) so Stage 1 `firestore.rules`
+     * `matchesRollbackTarget(incoming())` deep equality holds even for legacy lowercase hex or
+     * whitespace-sensitive historical entries.
+     */
+    fun toRollbackPublishedWriteMap(
+        targetCore: CoreStorefrontConfig,
+        nextVersion: Int,
+        rolledBackFromVersion: Int,
+        changeSummary: String,
+        publishedByUid: String,
+        publishedByEmail: String,
+        existingCreatedAt: Any
+    ): Map<String, Any> = toPublishedWriteMap(
+        core = targetCore,
+        version = nextVersion,
+        actionType = ConfigPublishAction.ROLLBACK,
+        rolledBackFromVersion = rolledBackFromVersion,
+        changeSummary = changeSummary,
+        publishedByUid = publishedByUid,
+        publishedByEmail = publishedByEmail,
+        existingCreatedAt = existingCreatedAt,
+        preserveExactCore = true
+    )
+
+    /**
+     * Builds the exact `/app_config/published/history/v_{nextVersion}` rollback snapshot preserving
+     * every historical `core` field verbatim to match `/app_config/published` and Stage 1 rules.
+     */
+    fun toRollbackHistoryWriteMap(
+        targetCore: CoreStorefrontConfig,
+        nextVersion: Int,
+        rolledBackFromVersion: Int,
+        changeSummary: String,
+        publishedByUid: String,
+        publishedByEmail: String
+    ): Map<String, Any> = toHistoryWriteMap(
+        core = targetCore,
+        version = nextVersion,
+        actionType = ConfigPublishAction.ROLLBACK,
+        rolledBackFromVersion = rolledBackFromVersion,
+        changeSummary = changeSummary,
+        publishedByUid = publishedByUid,
+        publishedByEmail = publishedByEmail,
+        preserveExactCore = true
+    )
 
     fun toDraftWriteMap(
         draft: DraftStorefrontConfig,
@@ -326,10 +388,10 @@ object RemoteConfigFirestoreMapper {
             "draftNote" to draft.draftNote.trim(),
             "updatedByUid" to draft.updatedByUid,
             "updatedByEmail" to draft.updatedByEmail,
-            "theme" to toThemeMap(draft.core.theme),
-            "hero" to toHeroMap(draft.core.hero),
-            "promoBanner" to toPromoBannerMap(draft.core.promoBanner),
-            "featureFlags" to toFeatureFlagsMap(draft.core.featureFlags),
+            "theme" to toNormalizedThemeMap(draft.core.theme),
+            "hero" to toNormalizedHeroMap(draft.core.hero),
+            "promoBanner" to toNormalizedPromoBannerMap(draft.core.promoBanner),
+            "featureFlags" to toNormalizedFeatureFlagsMap(draft.core.featureFlags),
             "homepageSections" to draft.core.homepageSections.map { it.wireValue },
             "createdAt" to (existingCreatedAt ?: FieldValue.serverTimestamp()),
             "updatedAt" to FieldValue.serverTimestamp()
@@ -358,7 +420,7 @@ object RemoteConfigFirestoreMapper {
             "bannerTextHex" to RemoteConfigValidator.normalizeHexColor(campaign.bannerTextHex.trim()),
             "applyThemeOverride" to campaign.applyThemeOverride,
             "themeOverride" to if (campaign.applyThemeOverride && campaign.themeOverride != null) {
-                toThemeMap(campaign.themeOverride)
+                toNormalizedThemeMap(campaign.themeOverride)
             } else {
                 null
             },
@@ -461,7 +523,7 @@ object RemoteConfigFirestoreMapper {
         )
     }
 
-    private fun toThemeMap(theme: RemoteThemeConfig): Map<String, Any> = linkedMapOf(
+    private fun toNormalizedThemeMap(theme: RemoteThemeConfig): Map<String, Any> = linkedMapOf(
         "primaryHex" to RemoteConfigValidator.normalizeHexColor(theme.primaryHex.trim()),
         "secondaryHex" to RemoteConfigValidator.normalizeHexColor(theme.secondaryHex.trim()),
         "backgroundHex" to RemoteConfigValidator.normalizeHexColor(theme.backgroundHex.trim()),
@@ -471,7 +533,17 @@ object RemoteConfigFirestoreMapper {
         "accentHex" to RemoteConfigValidator.normalizeHexColor(theme.accentHex.trim())
     )
 
-    private fun toHeroMap(hero: RemoteHeroConfig): Map<String, Any> = linkedMapOf(
+    private fun toExactThemeMap(theme: RemoteThemeConfig): Map<String, Any> = linkedMapOf(
+        "primaryHex" to theme.primaryHex,
+        "secondaryHex" to theme.secondaryHex,
+        "backgroundHex" to theme.backgroundHex,
+        "surfaceHex" to theme.surfaceHex,
+        "textPrimaryHex" to theme.textPrimaryHex,
+        "textSecondaryHex" to theme.textSecondaryHex,
+        "accentHex" to theme.accentHex
+    )
+
+    private fun toNormalizedHeroMap(hero: RemoteHeroConfig): Map<String, Any> = linkedMapOf(
         "badgeText" to hero.badgeText.trim(),
         "headline" to hero.headline.trim(),
         "subtitle" to hero.subtitle.trim(),
@@ -481,7 +553,17 @@ object RemoteConfigFirestoreMapper {
         "supportSubtitle" to hero.supportSubtitle.trim()
     )
 
-    private fun toPromoBannerMap(banner: RemotePromoBannerConfig): Map<String, Any> = linkedMapOf(
+    private fun toExactHeroMap(hero: RemoteHeroConfig): Map<String, Any> = linkedMapOf(
+        "badgeText" to hero.badgeText,
+        "headline" to hero.headline,
+        "subtitle" to hero.subtitle,
+        "primaryCtaLabel" to hero.primaryCtaLabel,
+        "secondaryCtaLabel" to hero.secondaryCtaLabel,
+        "supportTitle" to hero.supportTitle,
+        "supportSubtitle" to hero.supportSubtitle
+    )
+
+    private fun toNormalizedPromoBannerMap(banner: RemotePromoBannerConfig): Map<String, Any> = linkedMapOf(
         "enabled" to banner.enabled,
         "eyebrow" to banner.eyebrow.trim(),
         "title" to banner.title.trim(),
@@ -493,7 +575,19 @@ object RemoteConfigFirestoreMapper {
         "textHex" to RemoteConfigValidator.normalizeHexColor(banner.textHex.trim())
     )
 
-    private fun toFeatureFlagsMap(flags: RemoteFeatureFlagsConfig): Map<String, Any> = linkedMapOf(
+    private fun toExactPromoBannerMap(banner: RemotePromoBannerConfig): Map<String, Any> = linkedMapOf(
+        "enabled" to banner.enabled,
+        "eyebrow" to banner.eyebrow,
+        "title" to banner.title,
+        "subtitle" to banner.subtitle,
+        "ctaLabel" to banner.ctaLabel,
+        "actionRoute" to banner.actionRoute.wireValue,
+        "imageUrl" to banner.imageUrl,
+        "backgroundHex" to banner.backgroundHex,
+        "textHex" to banner.textHex
+    )
+
+    private fun toNormalizedFeatureFlagsMap(flags: RemoteFeatureFlagsConfig): Map<String, Any> = linkedMapOf(
         "aiAssistantEnabled" to flags.aiAssistantEnabled,
         "serviceRepairEnabled" to flags.serviceRepairEnabled,
         "quoteRequestsEnabled" to flags.quoteRequestsEnabled,
@@ -502,6 +596,17 @@ object RemoteConfigFirestoreMapper {
         "promoBannerEnabled" to flags.promoBannerEnabled,
         "maintenanceBannerEnabled" to flags.maintenanceBannerEnabled,
         "maintenanceBannerText" to flags.maintenanceBannerText.trim()
+    )
+
+    private fun toExactFeatureFlagsMap(flags: RemoteFeatureFlagsConfig): Map<String, Any> = linkedMapOf(
+        "aiAssistantEnabled" to flags.aiAssistantEnabled,
+        "serviceRepairEnabled" to flags.serviceRepairEnabled,
+        "quoteRequestsEnabled" to flags.quoteRequestsEnabled,
+        "productReviewsEnabled" to flags.productReviewsEnabled,
+        "wishlistEnabled" to flags.wishlistEnabled,
+        "promoBannerEnabled" to flags.promoBannerEnabled,
+        "maintenanceBannerEnabled" to flags.maintenanceBannerEnabled,
+        "maintenanceBannerText" to flags.maintenanceBannerText
     )
 
     private fun checkExactKeys(
@@ -531,8 +636,10 @@ object RemoteConfigFirestoreMapper {
         return extractExactInt(raw, "$path.$key")
     }
 
-    private fun optionalInt(map: Map<String, Any?>, key: String, path: String): Int? {
-        val raw = map[key] ?: return null
+    private fun optionalStrictInt(map: Map<String, Any?>, key: String, path: String): Int? {
+        if (key !in map) return null
+        val raw = map[key]
+            ?: throw MapperException("TYPE_MISMATCH", "$path.$key must be an integer (omit key when unused).")
         return extractExactInt(raw, "$path.$key")
     }
 

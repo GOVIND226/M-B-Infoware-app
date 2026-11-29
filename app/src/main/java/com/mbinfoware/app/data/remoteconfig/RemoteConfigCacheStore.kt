@@ -1,59 +1,106 @@
 package com.mbinfoware.app.data.remoteconfig
 
 import android.content.Context
-import android.content.SharedPreferences
+import androidx.core.util.AtomicFile
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.FileNotFoundException
+import java.io.FileOutputStream
+import java.io.IOException
 
 /**
- * Minimal key-value persistence abstraction so local caching is 100% deterministic
- * and testable on the local JVM without Android framework stubs.
+ * Isolated per-slot crash-safe file persistence abstraction.
+ *
+ * Unlike `SharedPreferences` (which stores all keys in one shared XML file where an interrupted
+ * write can corrupt both primary and backup entries together), each logical slot maps to its own
+ * independent file with its own atomic write/recovery failure domain.
  */
-interface KeyValueStore {
-    fun getString(key: String): String?
-    fun putString(key: String, value: String)
-    fun remove(key: String)
+interface SlotFileStorage {
+    fun readUtf8(slotName: String): String?
+    fun writeUtf8Atomic(slotName: String, content: String)
+    fun delete(slotName: String)
 }
 
-class InMemoryKeyValueStore(
-    initialEntries: Map<String, String> = emptyMap()
-) : KeyValueStore {
-    private val data = LinkedHashMap(initialEntries)
+/**
+ * Production Android & JVM crash-safe file storage backed by [androidx.core.util.AtomicFile].
+ *
+ * Each slot (`published_primary.json`, `published_backup.json`, `campaigns_primary.json`,
+ * `campaigns_backup.json`, `clock_snapshot.json`) is stored as an isolated file inside
+ * `context.noBackupFilesDir/mb_infoware_remote_config` (excluded from cloud Auto Backup so stale
+ * clock snapshots or configs are not restored across device transfers).
+ *
+ * Write protocol (`AtomicFile.startWrite` -> write UTF-8 -> `AtomicFile.finishWrite` / `failWrite`):
+ * - Writes to a sibling `.new` temporary file, flushes & `fsync`s the file descriptor, and
+ *   atomically renames over the target file only after completion.
+ * - If the process is killed mid-write, the previous committed target file remains untouched and
+ *   `AtomicFile.openRead()` discards any incomplete `.new` file automatically.
+ */
+class AtomicFileSlotStorage(
+    private val baseDir: File
+) : SlotFileStorage {
 
-    @Synchronized
-    override fun getString(key: String): String? = data[key]
+    private val slotLocks = HashMap<String, Any>()
 
-    @Synchronized
-    override fun putString(key: String, value: String) {
-        data[key] = value
+    private fun lockFor(slotName: String): Any = synchronized(slotLocks) {
+        slotLocks.getOrPut(slotName) { Any() }
     }
 
-    @Synchronized
-    override fun remove(key: String) {
-        data.remove(key)
+    private fun fileFor(slotName: String): File {
+        require(SLOT_NAME_REGEX.matches(slotName)) { "Invalid cache slot filename '$slotName'." }
+        return File(baseDir, slotName)
     }
 
-    @Synchronized
-    fun snapshot(): Map<String, String> = LinkedHashMap(data)
-}
-
-class SharedPreferencesKeyValueStore(
-    private val prefs: SharedPreferences
-) : KeyValueStore {
-    override fun getString(key: String): String? = prefs.getString(key, null)
-
-    override fun putString(key: String, value: String) {
-        prefs.edit().putString(key, value).apply()
+    override fun readUtf8(slotName: String): String? = synchronized(lockFor(slotName)) {
+        val target = fileFor(slotName)
+        val atomicFile = AtomicFile(target)
+        return try {
+            atomicFile.readFully().toString(Charsets.UTF_8)
+        } catch (_: FileNotFoundException) {
+            null
+        } catch (_: IOException) {
+            null
+        }
     }
 
-    override fun remove(key: String) {
-        prefs.edit().remove(key).apply()
+    override fun writeUtf8Atomic(slotName: String, content: String) = synchronized(lockFor(slotName)) {
+        if (!baseDir.exists() && !baseDir.mkdirs() && !baseDir.exists()) {
+            throw IOException("Unable to create remote config cache directory: ${baseDir.absolutePath}")
+        }
+        val target = fileFor(slotName)
+        val atomicFile = AtomicFile(target)
+        var fos: FileOutputStream? = null
+        try {
+            fos = atomicFile.startWrite()
+            val bytes = content.toByteArray(Charsets.UTF_8)
+            fos.write(bytes)
+            fos.flush()
+            atomicFile.finishWrite(fos)
+        } catch (e: IOException) {
+            if (fos != null) {
+                try {
+                    atomicFile.failWrite(fos)
+                } catch (_: Exception) {
+                    // Best-effort cleanup of failed temp write
+                }
+            }
+            throw e
+        }
+    }
+
+    override fun delete(slotName: String) = synchronized(lockFor(slotName)) {
+        val target = fileFor(slotName)
+        AtomicFile(target).delete()
     }
 
     companion object {
-        private const val PREFS_FILE_NAME = "mb_infoware_remote_config_cache"
+        const val CACHE_DIR_NAME = "mb_infoware_remote_config"
+        private val SLOT_NAME_REGEX = Regex("^[a-zA-Z0-9_\\-\\.]{1,64}$")
 
-        fun create(context: Context): SharedPreferencesKeyValueStore {
-            val prefs = context.applicationContext.getSharedPreferences(PREFS_FILE_NAME, Context.MODE_PRIVATE)
-            return SharedPreferencesKeyValueStore(prefs)
+        fun create(context: Context): AtomicFileSlotStorage {
+            val dir = File(context.applicationContext.noBackupFilesDir, CACHE_DIR_NAME)
+            return AtomicFileSlotStorage(dir)
         }
     }
 }
@@ -82,32 +129,87 @@ sealed class CacheWriteResult {
 }
 
 /**
- * Local JSON cache with SHA-256 integrity verification, dual-slot backup recovery,
- * and strict last-known-valid retention guarantees.
+ * Crash-safe local JSON cache with isolated per-slot [AtomicFile] storage, unkeyed SHA-256
+ * accidental-corruption detection, dual-slot backup recovery, primary self-healing, and strict
+ * last-known-valid retention guarantees.
  *
  * Guarantees:
- * - An invalid, malformed, or unsupported-schema config NEVER overwrites a previously stored valid config.
- * - Whenever a new valid config is saved, the previous valid primary entry is promoted to the backup slot.
- * - If the primary slot becomes corrupted/tampered on disk, loading seamlessly falls back to the verified backup slot.
- * - Also implements [ClockSnapshotStore] so server clock calibration survives process restarts.
+ * - Uses 5 physically isolated files (`published_primary.json`, `published_backup.json`,
+ *   `campaigns_primary.json`, `campaigns_backup.json`, `clock_snapshot.json`) so an interrupted
+ *   write to one slot cannot corrupt another slot.
+ * - An invalid, malformed, oversized, or unsupported-schema config NEVER overwrites a valid cache.
+ * - Repeated writes of the same published version or identical campaign payload preserve the
+ *   previous distinct valid backup slot instead of overwriting backup with a duplicate of primary.
+ * - If primary becomes accidentally corrupted or truncated on disk, loading recovers from the
+ *   verified backup slot and self-heals primary atomically.
+ * - Provides `suspend` helpers dispatching disk I/O onto [ioDispatcher] (default [Dispatchers.IO])
+ *   so runtime updates never block the Main thread.
+ * - Security note: The unkeyed SHA-256 checksum envelope detects **accidental storage corruption
+ *   and partial writes** only — it is NOT a cryptographic authenticity or local anti-tamper mechanism.
  */
 class RemoteConfigCacheStore(
-    private val store: KeyValueStore
+    private val storage: SlotFileStorage,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 ) : ClockSnapshotStore {
 
+    private val lock = Any()
+
     companion object {
-        const val KEY_PUBLISHED_PRIMARY = "rc_published_primary_v1"
-        const val KEY_PUBLISHED_BACKUP = "rc_published_backup_v1"
-        const val KEY_CAMPAIGNS_PRIMARY = "rc_campaigns_primary_v1"
-        const val KEY_CAMPAIGNS_BACKUP = "rc_campaigns_backup_v1"
-        const val KEY_CLOCK_SNAPSHOT = "rc_clock_snapshot_v1"
+        const val FILE_PUBLISHED_PRIMARY = "published_primary.json"
+        const val FILE_PUBLISHED_BACKUP = "published_backup.json"
+        const val FILE_CAMPAIGNS_PRIMARY = "campaigns_primary.json"
+        const val FILE_CAMPAIGNS_BACKUP = "campaigns_backup.json"
+        const val FILE_CLOCK_SNAPSHOT = "clock_snapshot.json"
+
+        fun create(
+            context: Context,
+            ioDispatcher: CoroutineDispatcher = Dispatchers.IO
+        ): RemoteConfigCacheStore = RemoteConfigCacheStore(
+            storage = AtomicFileSlotStorage.create(context),
+            ioDispatcher = ioDispatcher
+        )
+
+        fun forDirectory(
+            directory: File,
+            ioDispatcher: CoroutineDispatcher = Dispatchers.IO
+        ): RemoteConfigCacheStore = RemoteConfigCacheStore(
+            storage = AtomicFileSlotStorage(directory),
+            ioDispatcher = ioDispatcher
+        )
     }
 
+    // =========================================================================
+    // Off-Main-Thread Suspend APIs
+    // =========================================================================
+
+    suspend fun savePublishedConfigAsync(config: PublishedStorefrontConfig): CacheWriteResult =
+        withContext(ioDispatcher) { savePublishedConfig(config) }
+
+    suspend fun loadPublishedConfigAsync(): CacheLoadResult<PublishedStorefrontConfig> =
+        withContext(ioDispatcher) { loadPublishedConfig() }
+
+    suspend fun saveCampaignsAsync(campaigns: List<StorefrontCampaign>): CacheWriteResult =
+        withContext(ioDispatcher) { saveCampaigns(campaigns) }
+
+    suspend fun loadCampaignsAsync(): CacheLoadResult<List<StorefrontCampaign>> =
+        withContext(ioDispatcher) { loadCampaigns() }
+
+    suspend fun saveSnapshotAsync(snapshot: ClockSyncSnapshot) =
+        withContext(ioDispatcher) { saveSnapshot(snapshot) }
+
+    suspend fun loadSnapshotAsync(): ClockSyncSnapshot? =
+        withContext(ioDispatcher) { loadSnapshot() }
+
+    // =========================================================================
+    // Synchronous Crash-Safe Atomic Operations
+    // =========================================================================
+
     /**
-     * Validates [config] strictly before persisting. Invalid configs are rejected without touching cached data.
+     * Validates [config] strictly before persisting. Invalid configs are rejected without touching
+     * any cached files. Preserves the previous distinct valid backup version when the same
+     * version is re-written (e.g., cache snapshot followed by server snapshot).
      */
-    @Synchronized
-    fun savePublishedConfig(config: PublishedStorefrontConfig): CacheWriteResult {
+    fun savePublishedConfig(config: PublishedStorefrontConfig): CacheWriteResult = synchronized(lock) {
         val validation = RemoteConfigValidator.validatePublishedConfig(config)
         if (!validation.valid) {
             return CacheWriteResult.RejectedInvalid(
@@ -118,28 +220,40 @@ class RemoteConfigCacheStore(
         }
 
         val payloadJson = RemoteConfigJsonCodec.encodePublishedConfig(config)
-        // Defense-in-depth: confirm round-trip decode succeeds before promoting/replacing cache
+        // Defense-in-depth: confirm round-trip decode succeeds before modifying disk
         val roundTrip = RemoteConfigJsonCodec.decodePublishedConfig(payloadJson)
         if (roundTrip is JsonParseResult.Failure) {
             return CacheWriteResult.RejectedInvalid(roundTrip.code, roundTrip.message, roundTrip.issues)
         }
 
         val wrapped = RemoteConfigJsonCodec.wrapWithIntegrityEnvelope(payloadJson)
-        val existingPrimary = store.getString(KEY_PUBLISHED_PRIMARY)
-        if (existingPrimary != null && decodeEnvelopedPublished(existingPrimary) is JsonParseResult.Success) {
-            store.putString(KEY_PUBLISHED_BACKUP, existingPrimary)
+        val existingPrimary = storage.readUtf8(FILE_PUBLISHED_PRIMARY)
+
+        // Exact identical payload already persisted in primary: preserve existing backup untouched
+        if (existingPrimary == wrapped) {
+            return CacheWriteResult.Saved
         }
-        store.putString(KEY_PUBLISHED_PRIMARY, wrapped)
-        return CacheWriteResult.Saved
+
+        if (existingPrimary != null) {
+            val decodedExisting = decodeEnvelopedPublished(existingPrimary)
+            if (decodedExisting is JsonParseResult.Success &&
+                decodedExisting.value.version != config.version
+            ) {
+                // Only rotate to backup when transitioning to a distinct version, preventing
+                // repeated identical-version writes from clobbering the previous known-good backup.
+                storage.writeUtf8Atomic(FILE_PUBLISHED_BACKUP, existingPrimary)
+            }
+        }
+        storage.writeUtf8Atomic(FILE_PUBLISHED_PRIMARY, wrapped)
+        CacheWriteResult.Saved
     }
 
     /**
-     * Strictly parses and validates raw JSON before saving. Malformed or invalid JSON
+     * Strictly parses and validates raw JSON before saving. Malformed, oversized, or invalid JSON
      * NEVER overwrites the existing last-known-valid configuration.
      */
-    @Synchronized
-    fun saveRawPublishedConfigJson(rawJson: String): CacheWriteResult {
-        return when (val decoded = RemoteConfigJsonCodec.decodePublishedConfig(rawJson)) {
+    fun saveRawPublishedConfigJson(rawJson: String): CacheWriteResult = synchronized(lock) {
+        when (val decoded = RemoteConfigJsonCodec.decodePublishedConfig(rawJson)) {
             is JsonParseResult.Success -> savePublishedConfig(decoded.value)
             is JsonParseResult.Failure -> CacheWriteResult.RejectedInvalid(
                 code = decoded.code,
@@ -151,12 +265,12 @@ class RemoteConfigCacheStore(
 
     /**
      * Loads the last-known-valid published configuration.
-     * Falls back to the verified backup slot if the primary slot was corrupted or tampered with.
+     * If primary is corrupted or missing, seamlessly recovers from the verified backup file
+     * and self-heals primary atomically.
      */
-    @Synchronized
-    fun loadPublishedConfig(): CacheLoadResult<PublishedStorefrontConfig> {
-        val primaryRaw = store.getString(KEY_PUBLISHED_PRIMARY)
-        val backupRaw = store.getString(KEY_PUBLISHED_BACKUP)
+    fun loadPublishedConfig(): CacheLoadResult<PublishedStorefrontConfig> = synchronized(lock) {
+        val primaryRaw = storage.readUtf8(FILE_PUBLISHED_PRIMARY)
+        val backupRaw = storage.readUtf8(FILE_PUBLISHED_BACKUP)
 
         if (primaryRaw == null && backupRaw == null) {
             return CacheLoadResult.Empty
@@ -172,7 +286,11 @@ class RemoteConfigCacheStore(
 
         if (backupRaw != null) {
             when (val backupDecoded = decodeEnvelopedPublished(backupRaw)) {
-                is JsonParseResult.Success -> return CacheLoadResult.Valid(backupDecoded.value, recoveredFromBackup = true)
+                is JsonParseResult.Success -> {
+                    // Self-heal corrupted/missing primary slot from verified backup
+                    runCatching { storage.writeUtf8Atomic(FILE_PUBLISHED_PRIMARY, backupRaw) }
+                    return CacheLoadResult.Valid(backupDecoded.value, recoveredFromBackup = true)
+                }
                 is JsonParseResult.Failure -> {
                     val cause = primaryFailure ?: backupDecoded
                     return CacheLoadResult.Corrupted(cause.code, cause.message)
@@ -181,15 +299,14 @@ class RemoteConfigCacheStore(
         }
 
         val cause = primaryFailure ?: JsonParseResult.Failure("CORRUPTED_CACHE", "Unable to read cached config.")
-        return CacheLoadResult.Corrupted(cause.code, cause.message)
+        CacheLoadResult.Corrupted(cause.code, cause.message)
     }
 
     /**
      * Validates all campaigns strictly before persisting. If any campaign in [campaigns] is invalid,
      * the batch write is rejected so existing valid cached campaigns remain intact.
      */
-    @Synchronized
-    fun saveCampaigns(campaigns: List<StorefrontCampaign>): CacheWriteResult {
+    fun saveCampaigns(campaigns: List<StorefrontCampaign>): CacheWriteResult = synchronized(lock) {
         for ((idx, campaign) in campaigns.withIndex()) {
             val validation = RemoteConfigValidator.validateCampaign(campaign)
             if (!validation.valid) {
@@ -201,22 +318,31 @@ class RemoteConfigCacheStore(
             }
         }
         val payloadJson = RemoteConfigJsonCodec.encodeCampaigns(campaigns)
-        val wrapped = RemoteConfigJsonCodec.wrapWithIntegrityEnvelope(payloadJson)
-        val existingPrimary = store.getString(KEY_CAMPAIGNS_PRIMARY)
-        if (existingPrimary != null && decodeEnvelopedCampaigns(existingPrimary) is JsonParseResult.Success) {
-            store.putString(KEY_CAMPAIGNS_BACKUP, existingPrimary)
+        val roundTrip = RemoteConfigJsonCodec.decodeCampaigns(payloadJson)
+        if (roundTrip is JsonParseResult.Failure) {
+            return CacheWriteResult.RejectedInvalid(roundTrip.code, roundTrip.message, roundTrip.issues)
         }
-        store.putString(KEY_CAMPAIGNS_PRIMARY, wrapped)
-        return CacheWriteResult.Saved
+
+        val wrapped = RemoteConfigJsonCodec.wrapWithIntegrityEnvelope(payloadJson)
+        val existingPrimary = storage.readUtf8(FILE_CAMPAIGNS_PRIMARY)
+
+        if (existingPrimary == wrapped) {
+            return CacheWriteResult.Saved
+        }
+
+        if (existingPrimary != null && decodeEnvelopedCampaigns(existingPrimary) is JsonParseResult.Success) {
+            storage.writeUtf8Atomic(FILE_CAMPAIGNS_BACKUP, existingPrimary)
+        }
+        storage.writeUtf8Atomic(FILE_CAMPAIGNS_PRIMARY, wrapped)
+        CacheWriteResult.Saved
     }
 
     /**
-     * Loads cached scheduled campaigns with backup recovery on primary corruption.
+     * Loads cached scheduled campaigns with backup recovery and primary self-healing on corruption.
      */
-    @Synchronized
-    fun loadCampaigns(): CacheLoadResult<List<StorefrontCampaign>> {
-        val primaryRaw = store.getString(KEY_CAMPAIGNS_PRIMARY)
-        val backupRaw = store.getString(KEY_CAMPAIGNS_BACKUP)
+    fun loadCampaigns(): CacheLoadResult<List<StorefrontCampaign>> = synchronized(lock) {
+        val primaryRaw = storage.readUtf8(FILE_CAMPAIGNS_PRIMARY)
+        val backupRaw = storage.readUtf8(FILE_CAMPAIGNS_BACKUP)
 
         if (primaryRaw == null && backupRaw == null) {
             return CacheLoadResult.Empty
@@ -232,7 +358,10 @@ class RemoteConfigCacheStore(
 
         if (backupRaw != null) {
             when (val backupDecoded = decodeEnvelopedCampaigns(backupRaw)) {
-                is JsonParseResult.Success -> return CacheLoadResult.Valid(backupDecoded.value, recoveredFromBackup = true)
+                is JsonParseResult.Success -> {
+                    runCatching { storage.writeUtf8Atomic(FILE_CAMPAIGNS_PRIMARY, backupRaw) }
+                    return CacheLoadResult.Valid(backupDecoded.value, recoveredFromBackup = true)
+                }
                 is JsonParseResult.Failure -> {
                     val cause = primaryFailure ?: backupDecoded
                     return CacheLoadResult.Corrupted(cause.code, cause.message)
@@ -241,30 +370,27 @@ class RemoteConfigCacheStore(
         }
 
         val cause = primaryFailure ?: JsonParseResult.Failure("CORRUPTED_CACHE", "Unable to read cached campaigns.")
-        return CacheLoadResult.Corrupted(cause.code, cause.message)
+        CacheLoadResult.Corrupted(cause.code, cause.message)
     }
 
-    @Synchronized
-    override fun loadSnapshot(): ClockSyncSnapshot? {
-        val raw = store.getString(KEY_CLOCK_SNAPSHOT) ?: return null
+    override fun loadSnapshot(): ClockSyncSnapshot? = synchronized(lock) {
+        val raw = storage.readUtf8(FILE_CLOCK_SNAPSHOT) ?: return null
         val unwrapped = RemoteConfigJsonCodec.unwrapIntegrityEnvelope(raw)
         if (unwrapped !is JsonParseResult.Success) return null
-        return when (val decoded = RemoteConfigJsonCodec.decodeClockSnapshot(unwrapped.value)) {
+        when (val decoded = RemoteConfigJsonCodec.decodeClockSnapshot(unwrapped.value)) {
             is JsonParseResult.Success -> decoded.value
             is JsonParseResult.Failure -> null
         }
     }
 
-    @Synchronized
-    override fun saveSnapshot(snapshot: ClockSyncSnapshot) {
+    override fun saveSnapshot(snapshot: ClockSyncSnapshot) = synchronized(lock) {
         val payload = RemoteConfigJsonCodec.encodeClockSnapshot(snapshot)
         val wrapped = RemoteConfigJsonCodec.wrapWithIntegrityEnvelope(payload)
-        store.putString(KEY_CLOCK_SNAPSHOT, wrapped)
+        storage.writeUtf8Atomic(FILE_CLOCK_SNAPSHOT, wrapped)
     }
 
-    @Synchronized
-    override fun clearSnapshot() {
-        store.remove(KEY_CLOCK_SNAPSHOT)
+    override fun clearSnapshot() = synchronized(lock) {
+        storage.delete(FILE_CLOCK_SNAPSHOT)
     }
 
     private fun decodeEnvelopedPublished(rawEnvelope: String): JsonParseResult<PublishedStorefrontConfig> {

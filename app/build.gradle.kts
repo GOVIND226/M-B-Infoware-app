@@ -86,6 +86,7 @@ dependencies {
     implementation(libs.googleid)
     implementation(libs.kotlinx.coroutines.play.services)
     implementation(libs.coil.compose)
+    implementation(libs.okhttp)
 
     // Unused CameraX / ML Kit Face Detection / Biometric dependencies (commented out for APK size)
     // implementation(libs.androidx.camera.core)
@@ -98,4 +99,6 @@ dependencies {
     // Local JVM Unit Testing
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.okhttp.mockwebserver)
+    testImplementation(libs.okhttp.tls)
 }
