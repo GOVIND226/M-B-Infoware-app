@@ -24,10 +24,10 @@ class MainActivity : ComponentActivity() {
         setContent {
             MbInfowareTheme {
                 MbInfowareRoot(
-                    onSplashActiveChanged = { isSplashActive ->
+                    onSystemBarsStyleChanged = { lightStatusBars, lightNavigationBars ->
                         val controller = WindowCompat.getInsetsController(window, window.decorView)
-                        controller.isAppearanceLightStatusBars = !isSplashActive
-                        controller.isAppearanceLightNavigationBars = !isSplashActive
+                        controller.isAppearanceLightStatusBars = lightStatusBars
+                        controller.isAppearanceLightNavigationBars = lightNavigationBars
                     },
                     onToggleScreenShield = { enabled ->
                         if (enabled) {

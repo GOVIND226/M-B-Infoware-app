@@ -13,7 +13,9 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -61,11 +63,8 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -91,7 +90,10 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.mbinfoware.app.R
 import com.mbinfoware.app.data.model.AppPage
 import com.mbinfoware.app.data.repository.FirestoreStoreRepository
-import com.mbinfoware.app.security.attemptAutoSignIn
+import com.mbinfoware.app.security.AuthEntryDestination
+import com.mbinfoware.app.security.AuthEntryViewModel
+import com.mbinfoware.app.security.AuthErrorFeedback
+import com.mbinfoware.app.security.onGoogleSignInClicked
 import com.mbinfoware.app.security.signOutSafely
 import com.mbinfoware.app.ui.components.AiAssistantFloatingBubble
 import com.mbinfoware.app.ui.components.AiChatBottomSheet
@@ -102,7 +104,7 @@ import com.mbinfoware.app.ui.components.StorefrontMaintenanceBanner
 import com.mbinfoware.app.ui.screens.AboutScreen
 import com.mbinfoware.app.ui.screens.AccountOnboardingScreen
 import com.mbinfoware.app.ui.screens.AccountScreen
-import com.mbinfoware.app.ui.screens.AuthGateScreen
+import com.mbinfoware.app.ui.screens.AuthSelectionScreen
 import com.mbinfoware.app.ui.screens.CartBottomSheet
 import com.mbinfoware.app.ui.screens.CheckoutScreen
 import com.mbinfoware.app.ui.screens.ContactScreen
@@ -118,6 +120,7 @@ import com.mbinfoware.app.ui.screens.ServiceScreen
 import com.mbinfoware.app.ui.screens.ShopScreen
 import com.mbinfoware.app.ui.screens.SplashIntroScreen
 import com.mbinfoware.app.ui.screens.TaxInvoiceDialog
+import com.mbinfoware.app.ui.screens.WelcomeLandingScreen
 import com.mbinfoware.app.ui.theme.BorderHairline
 import com.mbinfoware.app.ui.theme.BrandBlue
 import com.mbinfoware.app.ui.theme.CanvasBg
@@ -138,96 +141,149 @@ private data class NavTab(
     val icon: ImageVector
 )
 
-private enum class RootStage {
-    SPLASH,
-    AUTH,
-    STORE
-}
-
 @Composable
 fun MbInfowareRoot(
     onSplashActiveChanged: (Boolean) -> Unit = {},
+    onSystemBarsStyleChanged: (lightStatusBars: Boolean, lightNavigationBars: Boolean) -> Unit = { lightStatus, _ ->
+        onSplashActiveChanged(!lightStatus)
+    },
     onToggleScreenShield: (Boolean) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
+    val authEntryViewModel: AuthEntryViewModel = viewModel()
+    val authController = authEntryViewModel.controller
+    val authState by authEntryViewModel.state.collectAsStateWithLifecycle()
 
-    var showSplash by rememberSaveable { mutableStateOf(true) }
-    var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
-    var authCheckComplete by rememberSaveable { mutableStateOf(Firebase.auth.currentUser != null) }
-
-    DisposableEffect(Unit) {
+    // Observe mid-session external auth state changes (e.g., revoked session while in store)
+    DisposableEffect(authController) {
         val listener = FirebaseAuth.AuthStateListener { auth ->
-            currentUser = auth.currentUser
+            authController.onExternalAuthStateChanged(auth.currentUser?.uid)
         }
         Firebase.auth.addAuthStateListener(listener)
         onDispose { Firebase.auth.removeAuthStateListener(listener) }
     }
 
-    // Attempt silent Credential Manager auto sign-in during splash only
-    LaunchedEffect(Unit) {
-        if (Firebase.auth.currentUser != null) {
-            authCheckComplete = true
-        } else {
-            attemptAutoSignIn(
-                context = context,
-                credentialManager = credentialManager,
-                scope = scope,
-                onAuthSuccess = {
-                    currentUser = Firebase.auth.currentUser
-                    authCheckComplete = true
-                },
-                onUnauthenticated = {
-                    authCheckComplete = true
-                }
-            )
-        }
+    // Validate existing Firebase session once during splash without auto-triggering Google Sign-In
+    LaunchedEffect(authEntryViewModel) {
+        authEntryViewModel.ensureSessionValidated()
     }
 
-    val rootStage = when {
-        showSplash -> RootStage.SPLASH
-        currentUser == null -> RootStage.AUTH
-        else -> RootStage.STORE
-    }
+    LaunchedEffect(authState.destination) {
+        when (authState.destination) {
+            AuthEntryDestination.SPLASH -> {
+                onSystemBarsStyleChanged(false, false)
+                onToggleScreenShield(false)
+            }
 
-    LaunchedEffect(rootStage) {
-        onSplashActiveChanged(rootStage == RootStage.SPLASH)
-        if (rootStage != RootStage.STORE) {
-            onToggleScreenShield(false)
+            AuthEntryDestination.WELCOME -> {
+                // Clean white minimalist canvas -> dark status bar & navigation bar icons
+                onSystemBarsStyleChanged(true, true)
+                onToggleScreenShield(false)
+            }
+
+            AuthEntryDestination.AUTH_SELECTION -> {
+                onSystemBarsStyleChanged(true, true)
+                onToggleScreenShield(false)
+            }
+
+            AuthEntryDestination.STORE -> {
+                onSystemBarsStyleChanged(true, true)
+            }
         }
     }
 
     AnimatedContent(
-        targetState = rootStage,
+        targetState = authState.destination,
         transitionSpec = {
-            if (initialState == RootStage.SPLASH) {
-                (fadeIn(tween(460, easing = FastOutSlowInEasing)) +
-                    slideInVertically(tween(460, easing = FastOutSlowInEasing)) { it / 16 } +
-                    scaleIn(initialScale = 0.97f, animationSpec = tween(460, easing = FastOutSlowInEasing))) togetherWith
-                    (fadeOut(tween(300, easing = FastOutSlowInEasing)) +
-                        scaleOut(targetScale = 1.04f, animationSpec = tween(320, easing = FastOutSlowInEasing)))
-            } else {
-                fadeIn(tween(280, easing = FastOutSlowInEasing)) togetherWith
-                    fadeOut(tween(220, easing = FastOutSlowInEasing))
+            when {
+                initialState == AuthEntryDestination.SPLASH -> {
+                    (fadeIn(tween(420, easing = FastOutSlowInEasing)) +
+                        slideInVertically(tween(420, easing = FastOutSlowInEasing)) { it / 16 } +
+                        scaleIn(initialScale = 0.97f, animationSpec = tween(420, easing = FastOutSlowInEasing))) togetherWith
+                        (fadeOut(tween(280, easing = FastOutSlowInEasing)) +
+                            scaleOut(targetScale = 1.03f, animationSpec = tween(300, easing = FastOutSlowInEasing)))
+                }
+
+                initialState == AuthEntryDestination.WELCOME && targetState == AuthEntryDestination.AUTH_SELECTION -> {
+                    (slideInHorizontally(tween(320, easing = FastOutSlowInEasing)) { it / 3 } +
+                        fadeIn(tween(280, easing = FastOutSlowInEasing))) togetherWith
+                        (slideOutHorizontally(tween(260, easing = FastOutSlowInEasing)) { -it / 5 } +
+                            fadeOut(tween(220, easing = FastOutSlowInEasing)))
+                }
+
+                initialState == AuthEntryDestination.AUTH_SELECTION && targetState == AuthEntryDestination.WELCOME -> {
+                    (slideInHorizontally(tween(300, easing = FastOutSlowInEasing)) { -it / 3 } +
+                        fadeIn(tween(260, easing = FastOutSlowInEasing))) togetherWith
+                        (slideOutHorizontally(tween(260, easing = FastOutSlowInEasing)) { it / 4 } +
+                            fadeOut(tween(200, easing = FastOutSlowInEasing)))
+                }
+
+                else -> {
+                    fadeIn(tween(280, easing = FastOutSlowInEasing)) togetherWith
+                        fadeOut(tween(220, easing = FastOutSlowInEasing))
+                }
             }
         },
         label = "root_stage_transition"
     ) { stage ->
         when (stage) {
-            RootStage.SPLASH -> {
+            AuthEntryDestination.SPLASH -> {
                 SplashIntroScreen(
-                    isAuthCheckComplete = authCheckComplete,
-                    onFinished = { showSplash = false }
+                    isAuthCheckComplete = authState.isSessionCheckComplete,
+                    onFinished = { authController.onSplashFinished() }
                 )
             }
 
-            RootStage.AUTH -> {
-                AuthGateScreen(onAuthSuccess = { currentUser = Firebase.auth.currentUser })
+            AuthEntryDestination.WELCOME -> {
+                WelcomeLandingScreen(
+                    onGetStarted = { authController.onGetStartedClicked() }
+                )
             }
 
-            RootStage.STORE -> {
-                val uid = currentUser?.uid
+            AuthEntryDestination.AUTH_SELECTION -> {
+                AuthSelectionScreen(
+                    isAuthInProgress = authState.isAuthInProgress,
+                    canNavigateBack = authState.canNavigateBackToWelcome,
+                    sessionNotice = authState.sessionNotice,
+                    errorMessage = authState.errorMessage,
+                    isNetworkError = authState.isNetworkError,
+                    onBack = { authController.onBackFromAuthSelection() },
+                    onContinueWithGoogle = {
+                        if (!authController.tryBeginSignIn()) return@AuthSelectionScreen
+                        onGoogleSignInClicked(
+                            context = context,
+                            credentialManager = credentialManager,
+                            scope = scope,
+                            onAuthSuccess = {
+                                val signedInUid = Firebase.auth.currentUser?.uid
+                                if (!signedInUid.isNullOrBlank()) {
+                                    authController.onSignInSucceeded(signedInUid)
+                                } else {
+                                    authController.onSignInFailed(
+                                        AuthErrorFeedback("Sign-in succeeded, but your session could not be verified. Please try again.")
+                                    )
+                                }
+                            },
+                            onAuthError = { msg ->
+                                authController.onSignInFailed(AuthErrorFeedback(msg))
+                            },
+                            onAuthCancelled = {
+                                authController.onSignInCancelled()
+                            },
+                            onAuthErrorDetailed = { feedback ->
+                                authController.onSignInFailed(feedback)
+                            }
+                        )
+                    },
+                    onDismissSessionNotice = { authController.dismissSessionNotice() },
+                    onDismissError = { authController.clearError() }
+                )
+            }
+
+            AuthEntryDestination.STORE -> {
+                val uid = authState.activeUserId ?: Firebase.auth.currentUser?.uid
                 if (uid != null) {
                     key(uid) {
                         AuthenticatedStoreHost(
@@ -235,7 +291,7 @@ fun MbInfowareRoot(
                             onToggleScreenShield = onToggleScreenShield,
                             onSignOut = {
                                 signOutSafely(credentialManager, scope) {
-                                    currentUser = null
+                                    authController.onExplicitSignOut()
                                 }
                             }
                         )

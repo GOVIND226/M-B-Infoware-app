@@ -8,12 +8,17 @@ import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.GetCredentialInterruptedException
+import androidx.credentials.exceptions.NoCredentialException
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Companion.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseNetworkException
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseAuthInvalidCredentialsException
+import com.google.firebase.auth.FirebaseAuthInvalidUserException
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.auth
@@ -26,6 +31,53 @@ import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+import java.io.IOException
+
+/**
+ * Classifies Credential Manager and Firebase Auth exceptions into clear, recoverable user messages.
+ */
+fun classifyGoogleAuthError(throwable: Throwable): AuthErrorFeedback {
+    if (throwable is GetCredentialCancellationException) {
+        return AuthErrorFeedback(
+            message = AuthFlowController.SIGN_IN_CANCELLED_MESSAGE,
+            isNetworkError = false,
+            isCancelled = true
+        )
+    }
+    if (throwable is NoCredentialException) {
+        return AuthErrorFeedback(
+            message = "No Google account found on this device. Add a Google account in Settings and try again."
+        )
+    }
+    if (throwable is GetCredentialInterruptedException) {
+        return AuthErrorFeedback(
+            message = "Sign-in was interrupted. Please tap Continue with Google to try again."
+        )
+    }
+    if (FirebaseAuthSessionValidator.isConnectivityError(throwable) ||
+        throwable is FirebaseNetworkException ||
+        throwable is IOException
+    ) {
+        return AuthErrorFeedback(
+            message = "No internet connection detected. Please check your connection and try again.",
+            isNetworkError = true
+        )
+    }
+    if (throwable is FirebaseAuthInvalidCredentialsException ||
+        throwable is FirebaseAuthInvalidUserException
+    ) {
+        return AuthErrorFeedback(
+            message = "Your Google account credentials could not be verified. Please try signing in again."
+        )
+    }
+    val rawMessage = throwable.localizedMessage?.trim().orEmpty()
+    val safeMessage = when {
+        rawMessage.isBlank() -> "Unable to complete Google Sign-In right now. Please try again."
+        rawMessage.length > 180 -> "Unable to complete Google Sign-In right now. Please try again."
+        else -> rawMessage
+    }
+    return AuthErrorFeedback(message = safeMessage)
+}
 
 /**
  * Reactive auth state stream backed by FirebaseAuth.AuthStateListener.
@@ -39,8 +91,10 @@ fun FirebaseAuth.authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
 }
 
 /**
- * Silent Google auto sign-in check on startup using GetGoogleIdOption (one option per request).
+ * Deprecated: Automatic Google Sign-In on fresh installation has been replaced by the
+ * explicit Branded Welcome -> Authentication Selection flow.
  */
+@Deprecated("Fresh installs must route through WelcomeLandingScreen and explicit user sign-in.")
 fun attemptAutoSignIn(
     context: Context,
     credentialManager: CredentialManager,
@@ -86,6 +140,7 @@ fun attemptAutoSignIn(
 
 /**
  * Interactive Google Sign-In flow using GetSignInWithGoogleOption (one option per request).
+ * Only invoked after explicit user action on the Authentication Selection screen.
  */
 fun onGoogleSignInClicked(
     context: Context,
@@ -93,12 +148,19 @@ fun onGoogleSignInClicked(
     scope: CoroutineScope,
     onAuthSuccess: () -> Unit,
     onAuthError: (String) -> Unit,
-    onAuthCancelled: () -> Unit = {}
+    onAuthCancelled: () -> Unit = {},
+    onAuthErrorDetailed: ((AuthErrorFeedback) -> Unit)? = null
 ) {
+    val reportError: (AuthErrorFeedback) -> Unit = { feedback ->
+        onAuthErrorDetailed?.invoke(feedback) ?: onAuthError(feedback.message)
+    }
+
     val clientId = try {
         context.getString(R.string.default_web_client_id)
     } catch (_: Exception) {
-        onAuthError("Google Sign-In configuration missing: default_web_client_id not found")
+        reportError(
+            AuthErrorFeedback("Google Sign-In is not configured properly on this build. Please contact support.")
+        )
         return
     }
     val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
@@ -110,7 +172,7 @@ fun onGoogleSignInClicked(
         try {
             val activity = context as? Activity
             if (activity == null) {
-                onAuthError("Unable to launch sign-in without an active window.")
+                reportError(AuthErrorFeedback("Unable to open sign-in right now. Please reopen the app and try again."))
                 return@launch
             }
             val cred = credentialManager.getCredential(activity, request).credential
@@ -119,14 +181,14 @@ fun onGoogleSignInClicked(
                 Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
                 onAuthSuccess()
             } else {
-                onAuthError("Unexpected credential type received.")
+                reportError(AuthErrorFeedback("Unexpected credential type received. Please try signing in with Google again."))
             }
         } catch (e: GetCredentialCancellationException) {
-            Log.w("Auth", "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
+            Log.w("Auth", "Google Sign-In flow cancelled or dismissed: ${e.message}")
             onAuthCancelled()
         } catch (e: Exception) {
             Log.e("Auth", "Google Sign-In failed", e)
-            onAuthError(e.localizedMessage ?: "Sign in failed. Please try again.")
+            reportError(classifyGoogleAuthError(e))
         }
     }
 }
