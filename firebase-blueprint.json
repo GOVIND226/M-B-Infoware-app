@@ -1,0 +1,304 @@
+{
+  "entities": {
+    "Product": {
+      "title": "Product",
+      "description": "Storefront hardware, printer, accessory, or toner catalog item.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "description": "Product display name (2-120 chars)" },
+        "nameLower": { "type": "string", "description": "Lowercase normalized product name for Firestore prefix search (2-120 chars)" },
+        "sku": { "type": "string", "description": "Stock keeping unit code (2-40 chars)" },
+        "category": { "type": "string", "enum": ["Printers", "Accessories", "Toner & Ink"] },
+        "price": { "type": "integer", "description": "Selling price in INR" },
+        "mrp": { "type": "integer", "description": "Maximum retail price in INR" },
+        "stock": { "type": "integer", "description": "Available inventory count" },
+        "shortSpec": { "type": "string", "description": "Quick-commerce spec badge text" },
+        "dispatchLabel": { "type": "string", "description": "Estimated dispatch/delivery badge" },
+        "description": { "type": "string", "description": "Detailed product description" },
+        "imageKey": { "type": "string", "description": "Bundled drawable asset key" },
+        "featured": { "type": "boolean", "description": "Whether featured on home" },
+        "active": { "type": "boolean", "description": "Whether visible in active catalog" },
+        "rating": { "type": "number", "description": "Average product rating 0-5" },
+        "reviewCount": { "type": "integer", "description": "Total customer review count" },
+        "specs": { "type": "array", "description": "Bounded list of up to 12 key spec strings" },
+        "searchTokens": { "type": "array", "description": "Bounded list of up to 30 lowercase search tokens for real-time Firestore queries" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["name", "sku", "category", "price", "mrp", "stock", "shortSpec", "dispatchLabel", "description", "imageKey", "featured", "active", "rating", "reviewCount", "specs", "createdAt", "updatedAt"]
+    },
+    "AdminMember": {
+      "title": "AdminMember",
+      "description": "Authorized store administrator registry document.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "description": "Verified administrator email" },
+        "displayName": { "type": "string", "description": "Administrator display name" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["email", "displayName", "createdAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private customer profile and security preferences.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID" },
+        "name": { "type": "string", "description": "Customer full name" },
+        "email": { "type": "string", "description": "Customer verified email" },
+        "phone": { "type": "string", "description": "Customer contact phone" },
+        "onboardingCompleted": { "type": "boolean", "description": "Whether initial signup onboarding completed" },
+        "faceEnrolled": { "type": "boolean", "description": "Whether camera face login is enrolled" },
+        "faceLoginRequired": { "type": "boolean", "description": "Whether face verification is required on launch" },
+        "faceSignatureHash": { "type": "string", "description": "Irreversible salted SHA-256 face digest" },
+        "screenShieldEnabled": { "type": "boolean", "description": "Whether FLAG_SECURE screenshot shield is enabled" },
+        "lastLoginMethod": { "type": "string", "enum": ["GOOGLE", "FACE_VERIFIED", "BIOMETRIC"] },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["userId", "name", "email", "phone", "onboardingCompleted", "faceEnrolled", "faceLoginRequired", "screenShieldEnabled", "lastLoginMethod", "createdAt", "updatedAt"]
+    },
+    "SavedAddress": {
+      "title": "SavedAddress",
+      "description": "Customer saved delivery address.",
+      "type": "object",
+      "properties": {
+        "label": { "type": "string", "description": "Address label such as Home or Office" },
+        "recipientName": { "type": "string", "description": "Recipient full name" },
+        "phone": { "type": "string", "description": "Delivery contact phone" },
+        "street": { "type": "string", "description": "Street and landmark" },
+        "city": { "type": "string", "description": "City name" },
+        "pincode": { "type": "string", "description": "6-digit postal code" },
+        "defaultAddress": { "type": "boolean", "description": "Whether selected as primary address" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["label", "recipientName", "phone", "street", "city", "pincode", "defaultAddress", "createdAt", "updatedAt"]
+    },
+    "CartEntry": {
+      "title": "CartEntry",
+      "description": "Persistent shopping cart item synchronized per user.",
+      "type": "object",
+      "properties": {
+        "productId": { "type": "string", "description": "Catalog product document ID" },
+        "productName": { "type": "string", "description": "Snapshot of product name" },
+        "category": { "type": "string", "description": "Product category" },
+        "imageKey": { "type": "string", "description": "Product drawable key" },
+        "price": { "type": "integer", "description": "Unit selling price in INR" },
+        "mrp": { "type": "integer", "description": "Unit MRP in INR" },
+        "quantity": { "type": "integer", "description": "Selected quantity (1-50)" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["productId", "productName", "category", "imageKey", "price", "mrp", "quantity", "createdAt", "updatedAt"]
+    },
+    "WishlistEntry": {
+      "title": "WishlistEntry",
+      "description": "User saved wishlist product entry.",
+      "type": "object",
+      "properties": {
+        "productId": { "type": "string", "description": "Catalog product ID" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["productId", "createdAt"]
+    },
+    "SecurityAuditLog": {
+      "title": "SecurityAuditLog",
+      "description": "Append-only security event record for authentication, face scan, and sensitive actions.",
+      "type": "object",
+      "properties": {
+        "eventType": { "type": "string", "enum": ["GOOGLE_SIGN_IN", "FACE_ENROLLED", "FACE_LOGIN_VERIFIED", "FACE_LOGIN_FAILED", "FACE_REMOVED", "BIOMETRIC_UNLOCK", "ORDER_PLACED", "PROFILE_UPDATED", "SHIELD_TOGGLED", "ADMIN_ACTION"] },
+        "status": { "type": "string", "enum": ["SUCCESS", "BLOCKED", "INFO"] },
+        "deviceInfo": { "type": "string", "description": "Device model and OS label" },
+        "details": { "type": "string", "description": "Human-readable audit description" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["eventType", "status", "deviceInfo", "details", "createdAt"]
+    },
+    "AiChatMessage": {
+      "title": "AiChatMessage",
+      "description": "Persisted user or Gemini assistant chat message for conversation restoration.",
+      "type": "object",
+      "properties": {
+        "sender": { "type": "string", "enum": ["USER", "ASSISTANT"] },
+        "text": { "type": "string", "description": "Message body text (1-6000 chars)" },
+        "matchedProductIds": { "type": "array", "description": "Up to 8 catalog product IDs referenced by an assistant reply" },
+        "sequenceOrder": { "type": "integer", "description": "Monotonic client timestamp/sequence for deterministic ordering" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["sender", "text", "matchedProductIds", "sequenceOrder", "createdAt"]
+    },
+    "OrderRecord": {
+      "title": "OrderRecord",
+      "description": "Customer e-commerce order header.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Customer Firebase Auth UID" },
+        "orderNumber": { "type": "string", "description": "Human-readable order code e.g. ORD-XXXXXX" },
+        "status": { "type": "string", "enum": ["Placed", "Processing", "Shipped", "Delivered", "Cancelled"] },
+        "paymentMethod": { "type": "string", "enum": ["Cash on Delivery"] },
+        "deliveryNote": { "type": "string", "description": "Optional doorstep instruction" },
+        "subtotal": { "type": "integer", "description": "Pre-tax subtotal in INR" },
+        "gst": { "type": "integer", "description": "18% GST amount in INR" },
+        "shipping": { "type": "integer", "description": "Delivery fee in INR" },
+        "total": { "type": "integer", "description": "Grand total payable in INR" },
+        "itemsCount": { "type": "integer", "description": "Total unit count" },
+        "itemsSummary": { "type": "string", "description": "Compact summary of items ordered" },
+        "customerName": { "type": "string", "description": "Customer full name" },
+        "customerEmail": { "type": "string", "description": "Customer email" },
+        "customerPhone": { "type": "string", "description": "Customer phone" },
+        "customerAddress": { "type": "string", "description": "Street address" },
+        "customerCity": { "type": "string", "description": "City" },
+        "customerPincode": { "type": "string", "description": "Postal code" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["userId", "orderNumber", "status", "paymentMethod", "subtotal", "gst", "shipping", "total", "itemsCount", "itemsSummary", "customerName", "customerEmail", "customerPhone", "customerAddress", "customerCity", "customerPincode", "createdAt", "updatedAt"]
+    },
+    "OrderLineItem": {
+      "title": "OrderLineItem",
+      "description": "Immutable line item belonging to an order.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Denormalized owner UID" },
+        "orderId": { "type": "string", "description": "Parent order document ID" },
+        "productId": { "type": "string", "description": "Catalog product ID" },
+        "productName": { "type": "string", "description": "Product name at purchase time" },
+        "category": { "type": "string", "description": "Product category" },
+        "price": { "type": "integer", "description": "Unit price in INR" },
+        "quantity": { "type": "integer", "description": "Quantity purchased" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["userId", "orderId", "productId", "productName", "category", "price", "quantity", "createdAt"]
+    },
+    "ServiceTicket": {
+      "title": "ServiceTicket",
+      "description": "Printer repair and support service ticket.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID" },
+        "ticketNumber": { "type": "string", "description": "Human-readable ticket code e.g. TKT-XXXXXX" },
+        "customerName": { "type": "string", "description": "Customer name" },
+        "phone": { "type": "string", "description": "Contact phone" },
+        "email": { "type": "string", "description": "Contact email" },
+        "deviceModel": { "type": "string", "description": "Printer or device model" },
+        "serialNumber": { "type": "string", "description": "Optional hardware serial number" },
+        "issueDescription": { "type": "string", "description": "Detailed problem description" },
+        "priority": { "type": "string", "enum": ["Standard", "Urgent", "Critical"] },
+        "status": { "type": "string", "enum": ["Open", "Diagnosing", "In Repair", "Ready", "Resolved"] },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["userId", "ticketNumber", "customerName", "phone", "email", "deviceModel", "issueDescription", "priority", "status", "createdAt", "updatedAt"]
+    },
+    "QuoteRequest": {
+      "title": "QuoteRequest",
+      "description": "Custom bulk or B2B hardware quote inquiry.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID" },
+        "productId": { "type": "string", "description": "Requested product ID" },
+        "productName": { "type": "string", "description": "Requested product name" },
+        "customerName": { "type": "string", "description": "Customer name" },
+        "email": { "type": "string", "description": "Customer email" },
+        "phone": { "type": "string", "description": "Customer phone" },
+        "quantity": { "type": "integer", "description": "Requested quantity" },
+        "notes": { "type": "string", "description": "Optional requirements note" },
+        "status": { "type": "string", "enum": ["Pending", "Quoted", "Closed"] },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["userId", "productId", "productName", "customerName", "email", "phone", "quantity", "status", "createdAt", "updatedAt"]
+    },
+    "ContactInquiry": {
+      "title": "ContactInquiry",
+      "description": "Customer store contact form inquiry.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID" },
+        "name": { "type": "string", "description": "Sender name" },
+        "email": { "type": "string", "description": "Sender email" },
+        "phone": { "type": "string", "description": "Sender phone" },
+        "subject": { "type": "string", "description": "Inquiry subject" },
+        "message": { "type": "string", "description": "Message body" },
+        "status": { "type": "string", "enum": ["New", "Reviewed"] },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["userId", "name", "email", "phone", "subject", "message", "status", "createdAt"]
+    },
+    "ProductReview": {
+      "title": "ProductReview",
+      "description": "Authenticated customer review and star rating for a catalog product (one per user per product).",
+      "type": "object",
+      "properties": {
+        "productId": { "type": "string", "description": "Catalog product ID" },
+        "userId": { "type": "string", "description": "Reviewer Firebase Auth UID" },
+        "authorName": { "type": "string", "description": "Reviewer display name (1-100 chars)" },
+        "rating": { "type": "integer", "description": "Star rating from 1 to 5" },
+        "comment": { "type": "string", "description": "Customer review text (3-600 chars)" },
+        "verifiedBuyer": { "type": "boolean", "description": "Whether reviewer has a prior order" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["productId", "userId", "authorName", "rating", "comment", "verifiedBuyer", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Active storefront product catalog managed by admins."
+    },
+    "/products/{productId}/reviews/{reviewId}": {
+      "schema": { "$ref": "#/entities/ProductReview" },
+      "description": "Customer product reviews keyed by reviewer UID."
+    },
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/AdminMember" },
+      "description": "Authorized store administrators."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner-isolated customer profile and security settings."
+    },
+    "/users/{userId}/addresses/{addressId}": {
+      "schema": { "$ref": "#/entities/SavedAddress" },
+      "description": "Owner-isolated delivery addresses."
+    },
+    "/users/{userId}/cart/{productId}": {
+      "schema": { "$ref": "#/entities/CartEntry" },
+      "description": "Owner-isolated live shopping cart."
+    },
+    "/users/{userId}/wishlist/{productId}": {
+      "schema": { "$ref": "#/entities/WishlistEntry" },
+      "description": "Owner-isolated saved wishlist items."
+    },
+    "/users/{userId}/security_logs/{logId}": {
+      "schema": { "$ref": "#/entities/SecurityAuditLog" },
+      "description": "Append-only security event audit log per user."
+    },
+    "/users/{userId}/ai_chat_messages/{messageId}": {
+      "schema": { "$ref": "#/entities/AiChatMessage" },
+      "description": "Owner-isolated persisted Gemini AI chat history."
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/OrderRecord" },
+      "description": "Customer orders isolated by owner with admin fulfillment updates."
+    },
+    "/orders/{orderId}/items/{itemId}": {
+      "schema": { "$ref": "#/entities/OrderLineItem" },
+      "description": "Immutable line items for each order."
+    },
+    "/service_tickets/{ticketId}": {
+      "schema": { "$ref": "#/entities/ServiceTicket" },
+      "description": "Printer service tickets isolated by owner with admin repair updates."
+    },
+    "/quotes/{quoteId}": {
+      "schema": { "$ref": "#/entities/QuoteRequest" },
+      "description": "Custom quote requests isolated by owner with admin quotation updates."
+    },
+    "/contacts/{contactId}": {
+      "schema": { "$ref": "#/entities/ContactInquiry" },
+      "description": "Customer contact inquiries isolated by owner."
+    }
+  }
+}

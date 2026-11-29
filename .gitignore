@@ -17,3 +17,6 @@ debug.keystore
 # OS
 .DS_Store
 Thumbs.db
+
+# Firebase CLI Debug Logs
+*-debug.log

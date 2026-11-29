@@ -1,18 +1,14 @@
-# M B Infoware — Android App
+# M B Infoware — Secure Quick-Commerce Android App
 
 Native Android application (Kotlin + Jetpack Compose) for **M B Infoware**, Surendranagar's trusted technology store and printer service center since 1995.
 
-## Features
+## Key Features
 
-- **Home Storefront**: Cyber-grid hero banner with live store badge, trust highlights, visual category cards (Printers, Laptop Accessories, Toner & Ink), dark business highlights section, featured products, customer testimonials, store visit card with Google Maps directions, company timeline (1995–2026), and quick WhatsApp/Call actions.
-- **Shop & Catalog**: Filter products by category, price range, search query, and sort order; inspect full specifications, request custom quotes, toggle wishlist items, and add to cart.
-- **Cart, 3-Step Checkout & Tax Invoice**: Persistent cart sheet, 3-step checkout flow (Shipping, Payment, Review), order confirmation, and shareable GST tax invoice modal.
-- **Printer Service Portal**: Raise printer service tickets with device details and priority level, track tickets by ID, and browse recent tickets.
-- **Order Tracking**: Look up orders by Order ID with a visual 4-step fulfillment timeline (`Placed` → `Processing` → `Shipped` → `Delivered`) and full invoice preview.
-- **Customer Account**: Email/password sign-in and registration, quick profile sign-in, editable profile, saved shipping addresses, order history, and wishlist.
-- **About, Contact & FAQ**: Store history, contact inquiry form, and searchable FAQ accordion.
-
-## Architecture & Persistence
-
-- **UI**: Jetpack Compose with Material Design 3, `Outfit` display typography and `Inter` body typography, adaptive layout (`NavigationBar` on phones, `NavigationRail` on tablets/foldables).
-- **Local Persistence**: On-device Android SQLite database (`mb_infoware.db`) storing products, cart items, wishlist, users, saved addresses, orders, service tickets, quotes, and contact inquiries.
+- **Animated Launch & Mandatory Sign-In Gate**: Multi-stage animated launch screen followed by a mandatory Google Sign-In gate (Jetpack Credential Manager) and first-time account setup before exposing the storefront catalog.
+- **Live Camera Face Login (`CameraX` + `ML Kit` + `Android Keystore`)**: Front-camera on-device facial landmark geometry and liveness scanning. Facial geometry templates are encrypted locally using hardware-backed Android Keystore (AES-256-GCM)—raw photographs never leave the device—with Android `BiometricPrompt` fallback.
+- **Real-Time Cloud Database (Firebase Firestore)**: Live synchronized product catalog, shopping cart, saved addresses, wishlists, atomic order placement with GST tax invoices, printer service tickets, custom bulk quotes, and contact inquiries.
+- **Zero-Trust Security & RBAC**:
+  - Strict Firestore security rules enforcing per-user data isolation, schema validation, immutable audit logs, and verified administrator RBAC.
+  - Dedicated **Security Center** featuring a live account security score, Face Login controls, dynamic `FLAG_SECURE` screenshot/screen-record protection, and an append-only cloud Security Audit Trail.
+  - **Admin Console** (RBAC-protected) for live inventory stock management, order fulfillment transitions, service ticket updates, and quote handling.
+- **Quick-Commerce Storefront UX**: Express 25-minute Surendranagar dispatch header with tap-to-switch delivery location, prominent search bar, visual category tiles, 2-column product cards with inline `ADD` / `- qty +` steppers, floating persistent bottom cart bar, and 1-screen express checkout with shareable GST invoices.

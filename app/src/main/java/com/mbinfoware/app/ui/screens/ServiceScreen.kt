@@ -1,29 +1,29 @@
 package com.mbinfoware.app.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -36,464 +36,291 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import com.mbinfoware.app.data.model.AppPage
-import com.mbinfoware.app.data.model.ServiceTicket
-import com.mbinfoware.app.data.model.UserProfile
-import com.mbinfoware.app.data.model.formatDisplayDate
-import com.mbinfoware.app.ui.components.MbFooter
+import com.mbinfoware.app.data.model.InputValidators
+import com.mbinfoware.app.data.model.formatTimestamp
+import com.mbinfoware.app.ui.theme.ActionGreen
+import com.mbinfoware.app.ui.theme.ActionGreenBorder
+import com.mbinfoware.app.ui.theme.ActionGreenSoft
+import com.mbinfoware.app.ui.theme.BorderHairline
 import com.mbinfoware.app.ui.theme.BrandBlue
-import com.mbinfoware.app.ui.theme.BrandBlue100
-import com.mbinfoware.app.ui.theme.BrandBlue200
-import com.mbinfoware.app.ui.theme.BrandBlueDark
-import com.mbinfoware.app.ui.theme.BrandSoft
-import com.mbinfoware.app.ui.theme.DangerRed
-import com.mbinfoware.app.ui.theme.DangerRedDark
-import com.mbinfoware.app.ui.theme.DangerSoft
-import com.mbinfoware.app.ui.theme.Slate100
-import com.mbinfoware.app.ui.theme.Slate200
-import com.mbinfoware.app.ui.theme.Slate50
-import com.mbinfoware.app.ui.theme.Slate500
-import com.mbinfoware.app.ui.theme.Slate600
-import com.mbinfoware.app.ui.theme.Slate700
-import com.mbinfoware.app.ui.theme.Slate900
-import com.mbinfoware.app.ui.theme.SuccessBorder
-import com.mbinfoware.app.ui.theme.SuccessGreen
-import com.mbinfoware.app.ui.theme.SuccessSoft
-import com.mbinfoware.app.ui.theme.SuccessText
+import com.mbinfoware.app.ui.theme.BrandBlueBorder
+import com.mbinfoware.app.ui.theme.BrandBlueSoft
+import com.mbinfoware.app.ui.theme.CanvasBg
+import com.mbinfoware.app.ui.theme.InkMuted
+import com.mbinfoware.app.ui.theme.InkPrimary
+import com.mbinfoware.app.ui.theme.InkSecondary
 import com.mbinfoware.app.ui.theme.SurfaceWhite
-import com.mbinfoware.app.ui.theme.WarningSoft
-import com.mbinfoware.app.ui.theme.WarningText
-import com.mbinfoware.app.ui.theme.cyberGridBackground
+import com.mbinfoware.app.ui.viewmodel.StoreUiState
 
 @Composable
 fun ServiceScreen(
-    user: UserProfile?,
-    serviceTickets: List<ServiceTicket>,
-    lastRaisedTicketNumber: String?,
-    trackedTicket: ServiceTicket?,
-    ticketTrackError: String,
-    onRaiseTicket: (
-        manufacturer: String,
-        model: String,
+    state: StoreUiState,
+    onCreateTicket: (
         customerName: String,
-        mobile: String,
+        phone: String,
         email: String,
-        warranty: String,
+        deviceModel: String,
+        serialNumber: String,
+        issueDescription: String,
         priority: String,
-        issue: String
-    ) -> Unit,
-    onTrackTicket: (String) -> Unit,
-    onNavigate: (AppPage) -> Unit
+        onCreated: (String) -> Unit
+    ) -> Unit
 ) {
-    var manufacturer by remember { mutableStateOf("") }
-    var printerModel by remember { mutableStateOf("") }
-    var customerName by remember { mutableStateOf(user?.name.orEmpty()) }
-    var mobileNumber by remember { mutableStateOf(user?.phone.orEmpty()) }
-    var email by remember { mutableStateOf(user?.email.orEmpty()) }
-    var warrantyStatus by remember { mutableStateOf("Out of Warranty") }
-    var priority by remember { mutableStateOf("Low") }
-    var issueDetails by remember { mutableStateOf("") }
-    var formError by remember { mutableStateOf("") }
+    val profile = state.userProfile
+    var customerName by remember(profile?.id) { mutableStateOf(profile?.name.orEmpty()) }
+    var phone by remember(profile?.id) { mutableStateOf(profile?.phone.orEmpty()) }
+    var email by remember(profile?.id) { mutableStateOf(profile?.email.orEmpty()) }
+    var deviceModel by remember { mutableStateOf("") }
+    var serialNumber by remember { mutableStateOf("") }
+    var issue by remember { mutableStateOf("") }
+    var priority by remember { mutableStateOf("Standard") }
+    var lastTicketCode by remember { mutableStateOf<String?>(null) }
 
-    var trackInput by remember { mutableStateOf("") }
+    val priorities = listOf("Standard" to "Normal", "Urgent" to "Urgent", "Critical" to "Same Day")
 
-    Column(
+    LazyColumn(
         modifier = Modifier
-            .fillMaxWidth()
-            .cyberGridBackground()
-            .verticalScroll(rememberScrollState())
-            .testTag("service_screen")
+            .fillMaxSize()
+            .background(CanvasBg),
+        contentPadding = PaddingValues(
+            start = 18.dp,
+            end = 18.dp,
+            top = 16.dp,
+            bottom = if (state.cartCount > 0) 114.dp else 32.dp
+        ),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 24.dp)) {
-            Text(
-                text = "Printer Service Request",
-                style = MaterialTheme.typography.displayMedium.copy(color = Slate900),
-                textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth()
-            )
-            Spacer(Modifier.height(6.dp))
-            Text(
-                text = "Raise a service ticket for printer issues and our team will contact you.",
-                style = MaterialTheme.typography.bodyLarge.copy(color = Slate600),
-                textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth()
-            )
+        item {
+            Column {
+                Text(
+                    text = "Book Printer Repair",
+                    style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold),
+                    color = InkPrimary
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "HP, Canon, Epson & Brother service in Surendranagar.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = InkSecondary
+                )
+            }
+        }
 
-            Spacer(Modifier.height(20.dp))
+        if (lastTicketCode != null) {
+            item {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = ActionGreenSoft,
+                    border = BorderStroke(1.dp, ActionGreenBorder),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = ActionGreen, modifier = Modifier.size(22.dp))
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(
+                            text = "Repair booked! Your ticket number is $lastTicketCode. Our technician will contact you soon.",
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = ActionGreen
+                        )
+                    }
+                }
+            }
+        }
 
-            // Service Ticket Form Card
+        // Clean, Simple Repair Form Card
+        item {
             Card(
                 shape = RoundedCornerShape(22.dp),
                 colors = CardDefaults.cardColors(containerColor = SurfaceWhite),
-                elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
+                border = BorderStroke(1.dp, BorderHairline),
+                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column(
-                    modifier = Modifier.padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    OutlinedTextField(
-                        value = manufacturer,
-                        onValueChange = { manufacturer = it },
-                        label = { Text("Manufacturer Name *") },
-                        placeholder = { Text("Ex: HP, Canon, Epson") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = printerModel,
-                        onValueChange = { printerModel = it },
-                        label = { Text("Printer Model *") },
-                        placeholder = { Text("Ex: LaserJet Pro M404dn") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.Build, contentDescription = null, tint = BrandBlue, modifier = Modifier.size(20.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Tell us about your printer",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = InkPrimary
+                        )
+                    }
+
                     OutlinedTextField(
                         value = customerName,
                         onValueChange = { customerName = it },
-                        label = { Text("Customer Name *") },
-                        placeholder = { Text("Your full name") },
+                        label = { Text("Your Name *") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
-                        value = mobileNumber,
-                        onValueChange = { mobileNumber = it },
-                        label = { Text("Mobile Number *") },
-                        placeholder = { Text("+91 98765 43210") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                        value = phone,
+                        onValueChange = { phone = it },
+                        label = { Text("Phone Number *") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
                         value = email,
                         onValueChange = { email = it },
-                        label = { Text("E-mail ID *") },
-                        placeholder = { Text("yourname@email.com") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                        label = { Text("Email Address *") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
-
-                    Text("Warranty Status *", style = MaterialTheme.typography.labelMedium.copy(color = Slate700))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf("In Warranty", "Out of Warranty").forEach { option ->
-                            FilterChip(
-                                selected = warrantyStatus == option,
-                                onClick = { warrantyStatus = option },
-                                label = { Text(option) },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = BrandBlue,
-                                    selectedLabelColor = SurfaceWhite
-                                )
-                            )
-                        }
-                    }
-
-                    Text("Priority Level *", style = MaterialTheme.typography.labelMedium.copy(color = Slate700))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf("Low", "Medium", "High").forEach { level ->
-                            FilterChip(
-                                selected = priority == level,
-                                onClick = { priority = level },
-                                label = { Text(level) },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = BrandSoft,
-                                    selectedLabelColor = BrandBlueDark
-                                )
-                            )
-                        }
-                    }
-
                     OutlinedTextField(
-                        value = issueDetails,
-                        onValueChange = { issueDetails = it },
-                        label = { Text("Issue with Product *") },
-                        placeholder = { Text("Describe the printer issue in detail...") },
-                        minLines = 4,
+                        value = deviceModel,
+                        onValueChange = { deviceModel = it },
+                        label = { Text("Printer Brand & Model (e.g. HP 1005) *") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = issue,
+                        onValueChange = { issue = it },
+                        label = { Text("What is the problem? *") },
+                        minLines = 3,
                         modifier = Modifier.fillMaxWidth()
                     )
 
-                    if (formError.isNotEmpty()) {
-                        Text(formError, color = DangerRed, style = MaterialTheme.typography.bodySmall)
+                    Text(
+                        text = "How soon do you need help?",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = InkPrimary
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        priorities.forEach { (key, label) ->
+                            val selected = priority == key
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (selected) BrandBlueSoft else CanvasBg,
+                                border = BorderStroke(1.dp, if (selected) BrandBlue else BorderHairline),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(44.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { priority = key }
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center
+                                ) {
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelLarge.copy(
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                        ),
+                                        color = if (selected) BrandBlue else InkSecondary
+                                    )
+                                }
+                            }
+                        }
                     }
+
+                    Spacer(modifier = Modifier.height(4.dp))
 
                     Button(
                         onClick = {
-                            if (manufacturer.isBlank() || printerModel.isBlank() || customerName.isBlank() ||
-                                mobileNumber.isBlank() || email.isBlank() || issueDetails.isBlank()
-                            ) {
-                                formError = "Please complete all required fields to raise a service ticket."
-                            } else {
-                                formError = ""
-                                onRaiseTicket(
-                                    manufacturer,
-                                    printerModel,
-                                    customerName,
-                                    mobileNumber,
-                                    email,
-                                    warrantyStatus,
-                                    priority,
-                                    issueDetails
-                                )
-                                manufacturer = ""
-                                printerModel = ""
-                                issueDetails = ""
+                            onCreateTicket(customerName, phone, email, deviceModel, serialNumber, issue, priority) { code ->
+                                lastTicketCode = code
+                                deviceModel = ""
+                                serialNumber = ""
+                                issue = ""
                             }
                         },
+                        enabled = !state.isBusy && InputValidators.isValidServiceTicketInput(customerName, phone, email, deviceModel, issue, priority),
                         shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = BrandBlue),
-                        contentPadding = PaddingValues(vertical = 15.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = BrandBlue,
+                            contentColor = Color.White
+                        ),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .testTag("raise_service_ticket_button")
+                            .height(52.dp)
+                            .testTag("submit_service_ticket_button")
                     ) {
-                        Text("Raise Service Ticket", style = MaterialTheme.typography.titleSmall)
-                    }
-
-                    if (lastRaisedTicketNumber != null) {
-                        Surface(
-                            color = SuccessSoft,
-                            border = BorderStroke(1.dp, SuccessBorder),
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(modifier = Modifier.padding(14.dp)) {
-                                Text(
-                                    "Service ticket raised successfully.",
-                                    style = MaterialTheme.typography.titleSmall.copy(color = SuccessText)
-                                )
-                                Spacer(Modifier.height(8.dp))
-                                Surface(
-                                    color = SurfaceWhite,
-                                    border = BorderStroke(1.dp, SuccessBorder),
-                                    shape = RoundedCornerShape(10.dp),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(
-                                            "Ticket: $lastRaisedTicketNumber",
-                                            style = MaterialTheme.typography.titleSmall.copy(color = SuccessText)
-                                        )
-                                        Button(
-                                            onClick = {
-                                                trackInput = lastRaisedTicketNumber
-                                                onTrackTicket(lastRaisedTicketNumber)
-                                            },
-                                            colors = ButtonDefaults.buttonColors(containerColor = SuccessGreen),
-                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                            shape = RoundedCornerShape(8.dp)
-                                        ) {
-                                            Text("Track Now", style = MaterialTheme.typography.labelMedium)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(22.dp))
-
-            // Track Service Ticket Card
-            Card(
-                shape = RoundedCornerShape(22.dp),
-                colors = CardDefaults.cardColors(containerColor = SurfaceWhite),
-                elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(20.dp)) {
-                    Text("Track Service Ticket", style = MaterialTheme.typography.headlineSmall.copy(color = Slate900))
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        "Enter your ticket number to check current status (sample: TKT-0485DCE3).",
-                        style = MaterialTheme.typography.bodyMedium.copy(color = Slate600)
-                    )
-                    Spacer(Modifier.height(14.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        OutlinedTextField(
-                            value = trackInput,
-                            onValueChange = { trackInput = it },
-                            placeholder = { Text("Ex: TKT-0485DCE3") },
-                            singleLine = true,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("track_ticket_input")
-                        )
-                        Button(
-                            onClick = { onTrackTicket(trackInput) },
-                            shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = BrandBlue),
-                            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp),
-                            modifier = Modifier.testTag("track_ticket_button")
-                        ) {
-                            Text("Track")
-                        }
-                    }
-
-                    if (ticketTrackError.isNotEmpty()) {
-                        Spacer(Modifier.height(10.dp))
-                        Text(ticketTrackError, color = DangerRed, style = MaterialTheme.typography.bodySmall)
-                    }
-
-                    if (trackedTicket != null) {
-                        Spacer(Modifier.height(16.dp))
-                        Surface(
-                            color = BrandSoft,
-                            border = BorderStroke(1.dp, BrandBlue200),
-                            shape = RoundedCornerShape(16.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        "Ticket: ${trackedTicket.ticketNumber}",
-                                        style = MaterialTheme.typography.titleSmall.copy(color = BrandBlueDark)
-                                    )
-                                    Surface(
-                                        color = SurfaceWhite,
-                                        border = BorderStroke(1.dp, BrandBlue200),
-                                        shape = RoundedCornerShape(50)
-                                    ) {
-                                        Text(
-                                            trackedTicket.status,
-                                            style = MaterialTheme.typography.labelMedium.copy(color = BrandBlue),
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                        )
-                                    }
-                                }
-                                Text("Printer: ${trackedTicket.formattedPrinter}", style = MaterialTheme.typography.bodySmall.copy(color = BrandBlueDark))
-                                Text("Customer: ${trackedTicket.customerName}", style = MaterialTheme.typography.bodySmall.copy(color = BrandBlueDark))
-                                HorizontalDivider(color = BrandBlue200, modifier = Modifier.padding(vertical = 4.dp))
-                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text("Warranty: ${trackedTicket.warrantyStatus}", style = MaterialTheme.typography.labelMedium.copy(color = Slate900))
-                                    Text("Priority: ${trackedTicket.priority}", style = MaterialTheme.typography.labelMedium.copy(color = Slate900))
-                                }
-                                Text("Issue: ${trackedTicket.issueDetails}", style = MaterialTheme.typography.bodySmall.copy(color = Slate700))
-                            }
-                        }
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(22.dp))
-
-            // Service History Card
-            Card(
-                shape = RoundedCornerShape(22.dp),
-                colors = CardDefaults.cardColors(containerColor = SurfaceWhite),
-                elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(20.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Filled.History, contentDescription = null, tint = BrandBlue, modifier = Modifier.size(22.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("Recent Service Tickets", style = MaterialTheme.typography.headlineSmall.copy(color = Slate900))
-                    }
-                    Spacer(Modifier.height(14.dp))
-
-                    if (serviceTickets.isEmpty()) {
-                        Surface(
-                            color = Slate50,
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                "You haven't raised any service tickets yet.",
-                                style = MaterialTheme.typography.bodyMedium.copy(color = Slate500),
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.padding(24.dp)
-                            )
-                        }
-                    } else {
-                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            serviceTickets.forEach { ticket ->
-                                val (priorityBg, priorityFg) = when (ticket.priority) {
-                                    "High" -> DangerSoft to DangerRedDark
-                                    "Medium" -> WarningSoft to WarningText
-                                    else -> Slate100 to Slate700
-                                }
-                                Surface(
-                                    onClick = {
-                                        trackInput = ticket.ticketNumber
-                                        onTrackTicket(ticket.ticketNumber)
-                                    },
-                                    shape = RoundedCornerShape(16.dp),
-                                    border = BorderStroke(1.dp, Slate200),
-                                    color = SurfaceWhite,
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                                Text(ticket.ticketNumber, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
-                                                Surface(color = priorityBg, shape = RoundedCornerShape(50)) {
-                                                    Text(
-                                                        "${ticket.priority} Priority",
-                                                        style = MaterialTheme.typography.labelSmall.copy(color = priorityFg),
-                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                                    )
-                                                }
-                                            }
-                                            Surface(
-                                                color = BrandSoft,
-                                                border = BorderStroke(1.dp, BrandBlue100),
-                                                shape = RoundedCornerShape(50)
-                                            ) {
-                                                Text(
-                                                    ticket.status,
-                                                    style = MaterialTheme.typography.labelSmall.copy(color = BrandBlue),
-                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                                )
-                                            }
-                                        }
-                                        Text(
-                                            "${ticket.formattedPrinter} • ${ticket.warrantyStatus} • ${formatDisplayDate(ticket.createdAt)}",
-                                            style = MaterialTheme.typography.bodySmall.copy(color = Slate600)
-                                        )
-                                        Surface(
-                                            color = Slate50,
-                                            shape = RoundedCornerShape(10.dp),
-                                            modifier = Modifier.fillMaxWidth()
-                                        ) {
-                                            Text(
-                                                ticket.issueDetails,
-                                                style = MaterialTheme.typography.bodySmall.copy(color = Slate700),
-                                                modifier = Modifier.padding(10.dp)
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                        Text("Submit Repair Request", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
                     }
                 }
             }
         }
 
-        MbFooter(isLoggedIn = user != null, onNavigate = onNavigate)
+        item {
+            Text(
+                text = "Your Repair Requests (${state.serviceTickets.size})",
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                color = InkPrimary
+            )
+        }
+
+        if (state.serviceTickets.isEmpty()) {
+            item {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = SurfaceWhite,
+                    border = BorderStroke(1.dp, BorderHairline),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "No repair requests yet. Fill out the form above whenever your printer needs help.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = InkSecondary,
+                        modifier = Modifier.padding(20.dp)
+                    )
+                }
+            }
+        } else {
+            items(state.serviceTickets, key = { it.id }) { ticket ->
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = SurfaceWhite,
+                    border = BorderStroke(1.dp, BorderHairline),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = ticket.deviceModel,
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = InkPrimary
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = if (ticket.status == "Resolved") ActionGreenSoft else BrandBlueSoft,
+                                border = BorderStroke(1.dp, if (ticket.status == "Resolved") ActionGreenBorder else BrandBlueBorder)
+                            ) {
+                                Text(
+                                    text = ticket.status,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = if (ticket.status == "Resolved") ActionGreen else BrandBlue,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                        Text(ticket.issueDescription, style = MaterialTheme.typography.bodyMedium, color = InkSecondary)
+                        Text(
+                            text = "Ticket ${ticket.ticketNumber} • ${formatTimestamp(ticket.createdAt)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = InkMuted
+                        )
+                    }
+                }
+            }
+        }
     }
 }

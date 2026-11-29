@@ -1,18 +1,22 @@
 package com.mbinfoware.app.ui.components
 
-import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import androidx.annotation.DrawableRes
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -28,52 +32,49 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.ShoppingCart
-import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.outlined.Chat
-import androidx.compose.material.icons.outlined.Email
-import androidx.compose.material.icons.outlined.FavoriteBorder
-import androidx.compose.material.icons.outlined.LocationOn
-import androidx.compose.material.icons.outlined.Phone
-import androidx.compose.material.icons.outlined.Shield
-import androidx.compose.material.icons.outlined.Verified
+import androidx.compose.material.icons.filled.ShoppingBag
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -82,545 +83,492 @@ import com.mbinfoware.app.R
 import com.mbinfoware.app.data.model.AppPage
 import com.mbinfoware.app.data.model.BusinessInfo
 import com.mbinfoware.app.data.model.Product
+import com.mbinfoware.app.data.model.SavedAddress
 import com.mbinfoware.app.data.model.formatInr
+import com.mbinfoware.app.ui.theme.ActionGreen
+import com.mbinfoware.app.ui.theme.ActionGreenDeep
+import com.mbinfoware.app.ui.theme.BorderHairline
+import com.mbinfoware.app.ui.theme.BorderStrong
 import com.mbinfoware.app.ui.theme.BrandBlue
-import com.mbinfoware.app.ui.theme.BrandBlue100
-import com.mbinfoware.app.ui.theme.BrandBlue200
-import com.mbinfoware.app.ui.theme.BrandBlue300
+import com.mbinfoware.app.ui.theme.BrandBlueBorder
 import com.mbinfoware.app.ui.theme.BrandBlueDark
-import com.mbinfoware.app.ui.theme.BrandSoft
+import com.mbinfoware.app.ui.theme.BrandBlueSoft
+import com.mbinfoware.app.ui.theme.CanvasBg
 import com.mbinfoware.app.ui.theme.DangerRed
-import com.mbinfoware.app.ui.theme.Gray900
-import com.mbinfoware.app.ui.theme.OutfitFontFamily
-import com.mbinfoware.app.ui.theme.Slate100
-import com.mbinfoware.app.ui.theme.Slate200
-import com.mbinfoware.app.ui.theme.Slate400
-import com.mbinfoware.app.ui.theme.Slate500
-import com.mbinfoware.app.ui.theme.Slate600
-import com.mbinfoware.app.ui.theme.Slate800
-import com.mbinfoware.app.ui.theme.Slate900
-import com.mbinfoware.app.ui.theme.StarYellow
-import com.mbinfoware.app.ui.theme.SuccessGreen
+import com.mbinfoware.app.ui.theme.InkMuted
+import com.mbinfoware.app.ui.theme.InkPrimary
+import com.mbinfoware.app.ui.theme.InkSecondary
+import com.mbinfoware.app.ui.theme.SurfaceSoft
 import com.mbinfoware.app.ui.theme.SurfaceWhite
-import com.mbinfoware.app.ui.theme.WarningText
-import com.mbinfoware.app.ui.theme.WhatsAppGreen
+import com.mbinfoware.app.ui.viewmodel.StoreUiState
 
-fun openExternalUrl(context: Context, uriString: String) {
-    runCatching {
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(uriString))
-        context.startActivity(intent)
-    }
-}
-
-fun openPhoneDialer(context: Context, phoneUri: String = BusinessInfo.PHONE_URI) {
-    runCatching {
-        val intent = Intent(Intent.ACTION_DIAL, Uri.parse(phoneUri))
-        context.startActivity(intent)
-    }
-}
-
-fun openEmailClient(context: Context, email: String = BusinessInfo.EMAIL) {
-    runCatching {
-        val intent = Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:$email"))
-        context.startActivity(intent)
-    }
-}
-
-@Composable
-fun PulsingDot(color: Color = BrandBlue) {
-    val infiniteTransition = rememberInfiniteTransition(label = "pulse")
-    val alpha by infiniteTransition.animateFloat(
-        initialValue = 1f,
-        targetValue = 0.35f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(900),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "pulseAlpha"
-    )
-    Box(
-        modifier = Modifier
-            .size(8.dp)
-            .alpha(alpha)
-            .clip(CircleShape)
-            .background(color)
-    )
+@DrawableRes
+fun productDrawableForKey(key: String): Int = when (key) {
+    "canon_printer" -> R.drawable.canon_printer
+    "hp_printer" -> R.drawable.hp_printer
+    "dell_charger" -> R.drawable.dell_charger
+    "logitech_mouse" -> R.drawable.logitech_mouse
+    "printers_banner" -> R.drawable.printers_banner
+    "accessories_banner" -> R.drawable.accessories_banner
+    "toner_banner" -> R.drawable.toner_banner
+    else -> R.drawable.canon_printer
 }
 
 /**
- * Exact sticky top header matching `Header` in `site-ui.jsx`.
+ * Clean, airy website-inspired top header designed for effortless navigation by non-tech-savvy users:
+ * - Pure white backdrop, crisp MB brand mark, plain-English delivery location
+ * - Helpful 1-tap "Call" pill button + single clean Profile button (zero shields, zero clutter)
+ * - Spacious 50dp rounded search bar with crystal-clear placeholder
  */
 @Composable
-fun MbTopHeader(
-    currentPage: AppPage,
-    isLoggedIn: Boolean,
-    cartCount: Int,
-    searchQuery: String,
+fun BlinkitStyleTopHeader(
+    state: StoreUiState,
     onSearchChange: (String) -> Unit,
-    onNavigate: (AppPage) -> Unit,
-    onCartClick: () -> Unit
+    onSearchSubmit: () -> Unit,
+    onOpenAddressPicker: () -> Unit,
+    onNavigate: (AppPage, String?) -> Unit
 ) {
-    var menuExpanded by remember { mutableStateOf(false) }
-    var searchExpanded by remember { mutableStateOf(false) }
-
-    val drawerNavItems = listOf(
-        AppPage.HOME,
-        AppPage.SHOP,
-        AppPage.SERVICE,
-        AppPage.ABOUT,
-        AppPage.CONTACT,
-        AppPage.TRACK_ORDER,
-        AppPage.FAQ
-    )
+    val context = LocalContext.current
+    val activeAddress = state.primaryAddress
+    val addressText = if (activeAddress != null) {
+        "${activeAddress.label} • ${activeAddress.city}"
+    } else {
+        "Surendranagar"
+    }
 
     Surface(
-        color = SurfaceWhite.copy(alpha = 0.97f),
-        shadowElevation = 3.dp,
+        color = SurfaceWhite,
+        shadowElevation = 1.dp,
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(modifier = Modifier.statusBarsPadding()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(horizontal = 18.dp, vertical = 12.dp)
+        ) {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(68.dp)
-                    .padding(horizontal = 14.dp),
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                // Brand Logo matching website: Blue rounded square "MB" + "M B Infoware" / "Trusted Since 1995"
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
+                        .weight(1f)
                         .clip(RoundedCornerShape(12.dp))
-                        .clickable {
-                            menuExpanded = false
-                            onNavigate(AppPage.HOME)
-                        }
-                        .padding(vertical = 4.dp, horizontal = 2.dp)
-                        .testTag("header_logo")
+                        .clickable { onOpenAddressPicker() }
+                        .padding(vertical = 2.dp)
+                        .testTag("header_location_selector")
                 ) {
-                    Box(
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = BrandBlue,
                         modifier = Modifier
                             .size(42.dp)
-                            .shadow(4.dp, RoundedCornerShape(11.dp))
-                            .clip(RoundedCornerShape(11.dp))
-                            .background(BrandBlue),
-                        contentAlignment = Alignment.Center
+                            .testTag("header_app_logo")
                     ) {
-                        Text(
-                            text = "MB",
-                            color = SurfaceWhite,
-                            fontFamily = OutfitFontFamily,
-                            fontWeight = FontWeight.ExtraBold,
-                            fontSize = 18.sp
+                        Image(
+                            painter = painterResource(id = R.drawable.mb_launcher_icon),
+                            contentDescription = "M B Infoware Logo",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.size(42.dp)
                         )
                     }
-                    Spacer(Modifier.width(10.dp))
-                    Column {
+
+                    Spacer(modifier = Modifier.width(12.dp))
+
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = BusinessInfo.NAME,
-                            style = MaterialTheme.typography.titleMedium.copy(
-                                fontWeight = FontWeight.Bold,
-                                color = Slate900
-                            ),
-                            maxLines = 1
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = InkPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
-                        Text(
-                            text = BusinessInfo.TAGLINE,
-                            style = MaterialTheme.typography.labelSmall.copy(color = Slate500),
-                            maxLines = 1
-                        )
-                    }
-                }
-
-                // Right Actions: Search, Account, Cart (with badge), Hamburger Menu
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(
-                        onClick = {
-                            searchExpanded = !searchExpanded
-                            if (currentPage != AppPage.SHOP) onNavigate(AppPage.SHOP)
-                        },
-                        modifier = Modifier.testTag("header_search_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Search,
-                            contentDescription = stringResource(R.string.cd_search),
-                            tint = if (searchExpanded) BrandBlue else Slate800
-                        )
-                    }
-
-                    IconButton(
-                        onClick = {
-                            menuExpanded = false
-                            onNavigate(if (isLoggedIn) AppPage.ACCOUNT else AppPage.LOGIN)
-                        },
-                        modifier = Modifier.testTag("header_account_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Person,
-                            contentDescription = stringResource(R.string.cd_account),
-                            tint = if (currentPage == AppPage.ACCOUNT || currentPage == AppPage.LOGIN) BrandBlue else Slate800
-                        )
-                    }
-
-                    Box {
-                        IconButton(
-                            onClick = onCartClick,
-                            modifier = Modifier.testTag("header_cart_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.ShoppingCart,
-                                contentDescription = stringResource(R.string.cd_cart),
-                                tint = Slate800
-                            )
-                        }
-                        if (cartCount > 0) {
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .padding(top = 6.dp, end = 6.dp)
-                                    .size(18.dp)
-                                    .clip(CircleShape)
-                                    .background(BrandBlue),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = cartCount.toString(),
-                                    color = SurfaceWhite,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        }
-                    }
-
-                    IconButton(
-                        onClick = { menuExpanded = !menuExpanded },
-                        modifier = Modifier.testTag("header_menu_button")
-                    ) {
-                        Icon(
-                            imageVector = if (menuExpanded) Icons.Filled.Close else Icons.Filled.Menu,
-                            contentDescription = stringResource(R.string.cd_menu),
-                            tint = Slate800
-                        )
-                    }
-                }
-            }
-
-            // Expandable Search Bar (exact website behavior)
-            AnimatedVisibility(visible = searchExpanded) {
-                Column {
-                    HorizontalDivider(color = Slate100)
-                    OutlinedTextField(
-                        value = searchQuery,
-                        onValueChange = {
-                            onSearchChange(it)
-                            if (currentPage != AppPage.SHOP) onNavigate(AppPage.SHOP)
-                        },
-                        placeholder = { Text("Search for printers, accessories, brands...") },
-                        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, tint = Slate400) },
-                        trailingIcon = {
-                            if (searchQuery.isNotEmpty()) {
-                                IconButton(onClick = { onSearchChange("") }) {
-                                    Icon(Icons.Filled.Close, contentDescription = "Clear search", tint = Slate400)
-                                }
-                            }
-                        },
-                        singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = BrandBlue,
-                            unfocusedBorderColor = BrandBlue200
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 10.dp)
-                            .testTag("header_search_input")
-                    )
-                }
-            }
-
-            // Expandable Mobile Navigation Drawer (exact 7 links from NAV_ITEMS)
-            AnimatedVisibility(visible = menuExpanded) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(SurfaceWhite)
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    HorizontalDivider(color = Slate100)
-                    Spacer(Modifier.height(6.dp))
-                    OutlinedTextField(
-                        value = searchQuery,
-                        onValueChange = {
-                            onSearchChange(it)
-                            if (currentPage != AppPage.SHOP) onNavigate(AppPage.SHOP)
-                        },
-                        placeholder = { Text("Search products...") },
-                        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, tint = Slate400) },
-                        singleLine = true,
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = 8.dp)
-                    )
-                    drawerNavItems.forEach { item ->
-                        val active = currentPage == item
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(if (active) BrandSoft else Color.Transparent)
-                                .clickable {
-                                    menuExpanded = false
-                                    onNavigate(item)
-                                }
-                                .padding(horizontal = 12.dp, vertical = 12.dp)
-                                .testTag("drawer_nav_${item.route}"),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
-                                text = item.label,
-                                style = MaterialTheme.typography.titleSmall.copy(
-                                    color = if (active) BrandBlue else Slate800,
-                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
-                                )
+                                text = "Deliver to $addressText",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = InkMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            Icon(
+                                imageVector = Icons.Filled.KeyboardArrowDown,
+                                contentDescription = "Change delivery address",
+                                tint = InkMuted,
+                                modifier = Modifier.size(16.dp)
                             )
                         }
                     }
                 }
-            }
 
-            HorizontalDivider(color = BrandBlue.copy(alpha = 0.1f))
-        }
-    }
-}
+                Spacer(modifier = Modifier.width(8.dp))
 
-/**
- * Exact ProductCard matching `ProductCard` in `site-ui.jsx`.
- */
-@Composable
-fun ProductCard(
-    product: Product,
-    isWishlisted: Boolean,
-    onAddToCart: () -> Unit,
-    onViewDetails: () -> Unit,
-    onRequestQuote: () -> Unit,
-    onToggleWishlist: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Card(
-        modifier = modifier
-            .fillMaxWidth()
-            .clickable { onViewDetails() }
-            .testTag("product_card_${product.id}"),
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = SurfaceWhite),
-        elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
-        border = BorderStroke(1.dp, Slate200.copy(alpha = 0.85f))
-    ) {
-        Column {
-            // Product Image with Featured, % OFF, and Wishlist Heart overlays
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(210.dp)
-                    .background(Slate100)
-            ) {
-                Image(
-                    painter = painterResource(id = product.drawableRes()),
-                    contentDescription = product.name,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.matchParentSize()
-                )
-
-                // Featured pill (top-left)
-                if (product.featured) {
-                    Surface(
-                        color = BrandBlue,
-                        shape = RoundedCornerShape(50),
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .padding(12.dp)
+                // Friendly 1-Tap Call Button (so non-tech-savvy users always have instant help)
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = BrandBlueSoft,
+                    border = BorderStroke(1.dp, BrandBlueBorder),
+                    modifier = Modifier
+                        .height(40.dp)
+                        .clip(RoundedCornerShape(50))
+                        .clickable {
+                            runCatching {
+                                context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:${BusinessInfo.PHONE_RAW}")))
+                            }
+                        }
+                        .testTag("header_call_store_button")
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 12.dp)
                     ) {
+                        Icon(
+                            imageVector = Icons.Filled.Call,
+                            contentDescription = "Call store",
+                            tint = BrandBlue,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(5.dp))
                         Text(
-                            text = "Featured",
-                            color = SurfaceWhite,
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            text = "Call",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            color = BrandBlue
                         )
                     }
                 }
 
-                // Discount pill (bottom-left)
-                if (product.discountPercent > 0) {
-                    Surface(
-                        color = DangerRed,
-                        shape = RoundedCornerShape(50),
-                        modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .padding(12.dp)
-                    ) {
-                        Text(
-                            text = "${product.discountPercent}% OFF",
-                            color = SurfaceWhite,
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                        )
-                    }
-                }
+                Spacer(modifier = Modifier.width(8.dp))
 
-                // Wishlist heart (top-right)
+                // Single Clean Profile Avatar Button (zero shield logos, zero admin buttons)
                 Surface(
                     shape = CircleShape,
-                    color = SurfaceWhite.copy(alpha = 0.94f),
-                    shadowElevation = 2.dp,
+                    color = SurfaceSoft,
+                    border = BorderStroke(1.dp, BorderHairline),
                     modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(12.dp)
                         .size(40.dp)
+                        .clip(CircleShape)
+                        .clickable { onNavigate(AppPage.ACCOUNT, null) }
+                        .testTag("header_profile_button")
                 ) {
-                    IconButton(
-                        onClick = onToggleWishlist,
-                        modifier = Modifier.testTag("wishlist_btn_${product.id}")
-                    ) {
+                    Box(contentAlignment = Alignment.Center) {
                         Icon(
-                            imageVector = if (isWishlisted) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
-                            contentDescription = stringResource(R.string.cd_wishlist),
-                            tint = if (isWishlisted) DangerRed else Slate400,
+                            imageVector = Icons.Filled.Person,
+                            contentDescription = "My Account",
+                            tint = InkPrimary,
                             modifier = Modifier.size(20.dp)
                         )
                     }
                 }
             }
 
-            // Card Content
-            Column(modifier = Modifier.padding(18.dp)) {
-                // Rating row
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    repeat(5) { idx ->
-                        val filled = idx < product.rating.toInt()
-                        Icon(
-                            imageVector = Icons.Filled.Star,
-                            contentDescription = null,
-                            tint = if (filled) StarYellow else Slate200,
-                            modifier = Modifier.size(15.dp)
-                        )
-                    }
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = "(${product.reviews})",
-                        style = MaterialTheme.typography.bodySmall.copy(color = Slate500)
-                    )
-                }
+            Spacer(modifier = Modifier.height(14.dp))
 
-                Spacer(Modifier.height(6.dp))
-
-                Text(
-                    text = product.name,
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontWeight = FontWeight.Bold,
-                        color = Slate900
-                    ),
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-
-                Spacer(Modifier.height(8.dp))
-
-                // Price + original strikethrough
+            // Spacious, Easy-to-Tap Search Bar
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = SurfaceSoft,
+                border = BorderStroke(1.dp, BorderHairline),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp)
+            ) {
                 Row(
-                    verticalAlignment = Alignment.Bottom,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = formatInr(product.price),
-                        style = MaterialTheme.typography.headlineSmall.copy(
-                            fontWeight = FontWeight.ExtraBold,
-                            color = Slate800
-                        )
-                    )
-                    if (product.originalPrice > product.price) {
-                        Text(
-                            text = formatInr(product.originalPrice),
-                            style = MaterialTheme.typography.bodySmall.copy(
-                                color = Slate400,
-                                textDecoration = TextDecoration.LineThrough
-                            )
-                        )
-                    }
-                }
-
-                Spacer(Modifier.height(8.dp))
-
-                // Stock indicator
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    if (product.inStock) {
-                        PulsingDot(color = SuccessGreen)
-                    }
-                    Text(
-                        text = if (product.inStock) "In stock - ready to dispatch" else "Out of stock - request a quote",
-                        style = MaterialTheme.typography.bodySmall.copy(
-                            fontWeight = FontWeight.Medium,
-                            color = if (product.inStock) SuccessGreen else WarningText
-                        )
-                    )
-                }
-
-                Spacer(Modifier.height(14.dp))
-
-                // Add to Cart button
-                Button(
-                    onClick = onAddToCart,
-                    enabled = product.inStock,
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = BrandBlue,
-                        contentColor = SurfaceWhite,
-                        disabledContainerColor = Slate200,
-                        disabledContentColor = Slate500
-                    ),
-                    contentPadding = PaddingValues(vertical = 12.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .testTag("add_to_cart_${product.id}")
+                        .padding(horizontal = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
-                        imageVector = Icons.Filled.ShoppingCart,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
+                        imageVector = Icons.Filled.Search,
+                        contentDescription = "Search products",
+                        tint = BrandBlue,
+                        modifier = Modifier.size(21.dp)
                     )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = if (product.inStock) "Add to Cart" else "Currently Unavailable",
-                        style = MaterialTheme.typography.labelLarge
-                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                        if (state.searchQuery.isEmpty()) {
+                            Text(
+                                text = "Search printers, ink, chargers...",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = InkMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        BasicTextField(
+                            value = state.searchQuery,
+                            onValueChange = {
+                                onSearchChange(it)
+                                if (state.currentPage != AppPage.SHOP && it.isNotBlank()) {
+                                    onSearchSubmit()
+                                }
+                            },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            keyboardActions = KeyboardActions(onSearch = { onSearchSubmit() }),
+                            textStyle = MaterialTheme.typography.bodyMedium.copy(color = InkPrimary),
+                            cursorBrush = SolidColor(BrandBlue),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("header_search_input")
+                        )
+                    }
+                    if (state.isSearchingProducts) {
+                        CircularProgressIndicator(
+                            color = BrandBlue,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier
+                                .size(17.dp)
+                                .testTag("header_search_loading")
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                    }
+                    if (state.searchQuery.isNotEmpty()) {
+                        IconButton(
+                            onClick = { onSearchChange("") },
+                            modifier = Modifier
+                                .size(34.dp)
+                                .testTag("header_search_clear")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Close,
+                                contentDescription = "Clear search",
+                                tint = InkSecondary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
                 }
+            }
+        }
+    }
+}
 
-                Spacer(Modifier.height(8.dp))
-
-                // Get Quote button (soft blue matching website)
-                OutlinedButton(
-                    onClick = onRequestQuote,
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, BrandBlue100),
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        containerColor = BrandSoft,
-                        contentColor = BrandBlueDark
-                    ),
-                    contentPadding = PaddingValues(vertical = 12.dp),
+/**
+ * Clean, spacious, easy-to-read Product Card built for effortless tapping:
+ * - Pure white card on airy background with fine border
+ * - Clean product stage (zero stacked badge clutter)
+ * - Readable 2-line title, bold price, and a full-width 42dp "+ Add" / "- 1 +" button
+ */
+@Composable
+fun BlinkitProductCard(
+    product: Product,
+    quantityInCart: Long,
+    isWishlisted: Boolean,
+    onOpenDetail: () -> Unit,
+    onIncrement: () -> Unit,
+    onDecrement: () -> Unit,
+    onToggleWishlist: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Card(
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = SurfaceWhite),
+        border = BorderStroke(1.dp, BorderHairline),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        modifier = modifier
+            .clip(RoundedCornerShape(20.dp))
+            .clickable { onOpenDetail() }
+            .testTag("product_card_${product.id}")
+    ) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(126.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(CanvasBg),
+                contentAlignment = Alignment.Center
+            ) {
+                Image(
+                    painter = painterResource(id = productDrawableForKey(product.imageKey)),
+                    contentDescription = product.name,
+                    contentScale = ContentScale.Fit,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .testTag("get_quote_${product.id}")
+                        .padding(12.dp)
+                )
+
+                if (product.discountPercent > 0) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = BrandBlueSoft,
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(8.dp)
+                    ) {
+                        Text(
+                            text = "${product.discountPercent}% OFF",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 10.sp
+                            ),
+                            color = BrandBlueDark,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                        )
+                    }
+                }
+
+                Surface(
+                    shape = CircleShape,
+                    color = SurfaceWhite,
+                    shadowElevation = 1.dp,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(8.dp)
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .clickable { onToggleWishlist() }
                 ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = if (isWishlisted) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                            contentDescription = "Save item",
+                            tint = if (isWishlisted) DangerRed else InkMuted,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            Text(
+                text = product.name,
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    lineHeight = 20.sp
+                ),
+                color = InkPrimary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.height(40.dp)
+            )
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            Row(
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = formatInr(product.price),
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                    color = InkPrimary
+                )
+                if (product.mrp > product.price) {
                     Text(
-                        text = "Get Quote",
-                        style = MaterialTheme.typography.labelLarge
+                        text = formatInr(product.mrp),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            textDecoration = TextDecoration.LineThrough
+                        ),
+                        color = InkMuted,
+                        modifier = Modifier.padding(bottom = 2.dp)
                     )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // Full-width, easy-to-tap Add / Quantity control with smooth spring animation
+            AnimatedContent(
+                targetState = quantityInCart > 0L,
+                transitionSpec = {
+                    (fadeIn() + scaleIn(initialScale = 0.92f, animationSpec = spring(stiffness = Spring.StiffnessMediumLow)))
+                        .togetherWith(fadeOut() + scaleOut(targetScale = 0.92f))
+                },
+                label = "cart_stepper_morph"
+            ) { inCart ->
+                if (!inCart) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = BrandBlueSoft,
+                        border = BorderStroke(1.dp, BrandBlueBorder),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(42.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable(enabled = product.stock > 0L) { onIncrement() }
+                            .testTag("add_to_cart_${product.id}")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            if (product.stock > 0L) {
+                                Icon(
+                                    imageVector = Icons.Filled.Add,
+                                    contentDescription = null,
+                                    tint = BrandBlue,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = "Add to Cart",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                    color = BrandBlue
+                                )
+                            } else {
+                                Text(
+                                    text = "Out of Stock",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                    color = InkMuted
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = BrandBlue,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(42.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.padding(horizontal = 6.dp)
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { onDecrement() }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Remove,
+                                    contentDescription = "Remove one",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            Text(
+                                text = "$quantityInCart in cart",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                color = Color.White
+                            )
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { onIncrement() }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Add,
+                                    contentDescription = "Add one more",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -628,213 +576,275 @@ fun ProductCard(
 }
 
 /**
- * Floating WhatsApp + Call CTAs matching `StickyBusinessCTA` on the website.
+ * Unmistakable Floating Cart Bar so users always know how to check out in 1 tap.
  */
 @Composable
-fun StickyBusinessCta(modifier: Modifier = Modifier) {
-    val context = LocalContext.current
-    Column(
-        modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-        horizontalAlignment = Alignment.End
+fun FloatingCartBar(
+    cartCount: Int,
+    cartTotal: Long,
+    savings: Long,
+    onOpenCart: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    AnimatedVisibility(
+        visible = cartCount > 0,
+        enter = slideInVertically { it } + fadeIn(),
+        exit = slideOutVertically { it } + fadeOut(),
+        modifier = modifier
     ) {
         Surface(
-            onClick = { openExternalUrl(context, BusinessInfo.whatsappUri()) },
-            shape = CircleShape,
-            color = WhatsAppGreen,
-            shadowElevation = 6.dp,
+            shape = RoundedCornerShape(18.dp),
+            color = ActionGreenDeep,
+            shadowElevation = 8.dp,
             modifier = Modifier
-                .size(52.dp)
-                .testTag("sticky_whatsapp_cta")
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 10.dp)
+                .clip(RoundedCornerShape(18.dp))
+                .clickable { onOpenCart() }
+                .testTag("floating_view_cart_bar")
         ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = Icons.Outlined.Chat,
-                    contentDescription = stringResource(R.string.cd_whatsapp),
-                    tint = SurfaceWhite,
-                    modifier = Modifier.size(24.dp)
-                )
-            }
-        }
-        Surface(
-            onClick = { openPhoneDialer(context) },
-            shape = CircleShape,
-            color = BrandBlue,
-            shadowElevation = 6.dp,
-            modifier = Modifier
-                .size(52.dp)
-                .testTag("sticky_call_cta")
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = Icons.Filled.Call,
-                    contentDescription = stringResource(R.string.cd_call),
-                    tint = SurfaceWhite,
-                    modifier = Modifier.size(24.dp)
-                )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = Color.White.copy(alpha = 0.2f),
+                        modifier = Modifier.size(38.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Filled.ShoppingBag,
+                                contentDescription = "Cart",
+                                tint = Color.White,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column {
+                        Text(
+                            text = "$cartCount ${if (cartCount == 1) "item" else "items"} • ${formatInr(cartTotal)}",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                            color = Color.White
+                        )
+                        Text(
+                            text = if (savings > 0L) "You save ${formatInr(savings)}" else "Ready for fast delivery",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White.copy(alpha = 0.9f)
+                        )
+                    }
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = Color.White.copy(alpha = 0.18f)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                    ) {
+                        Text(
+                            text = "View Cart",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
+                            color = Color.White
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
             }
         }
     }
 }
 
-/**
- * Dark Gray-900 Footer matching `Footer` in `site-ui.jsx`.
- */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun QuickAddressPickerSheet(
+    addresses: List<SavedAddress>,
+    onSelectAddress: (String) -> Unit,
+    onAddAddressClick: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = SurfaceWhite
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 8.dp)
+        ) {
+            Text(
+                text = "Where should we deliver?",
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                color = InkPrimary
+            )
+            Text(
+                text = "Choose a saved address or add a new one.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = InkSecondary
+            )
+            Spacer(modifier = Modifier.height(16.dp))
+
+            if (addresses.isEmpty()) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = CanvasBg,
+                    border = BorderStroke(1.dp, BorderHairline),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(modifier = Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.LocationOn, contentDescription = null, tint = BrandBlue)
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column {
+                            Text("Store Pickup / Default Location", fontWeight = FontWeight.Bold, color = InkPrimary)
+                            Text(BusinessInfo.ADDRESS_FULL, style = MaterialTheme.typography.bodySmall, color = InkSecondary)
+                        }
+                    }
+                }
+            } else {
+                addresses.forEach { addr ->
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = if (addr.defaultAddress) BrandBlueSoft else SurfaceWhite,
+                        border = BorderStroke(1.dp, if (addr.defaultAddress) BrandBlue else BorderHairline),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 10.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .clickable { onSelectAddress(addr.id) }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(16.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = if (addr.defaultAddress) Icons.Filled.CheckCircle else Icons.Filled.LocationOn,
+                                contentDescription = null,
+                                tint = if (addr.defaultAddress) BrandBlue else InkMuted
+                            )
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "${addr.label} • ${addr.recipientName}",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = InkPrimary
+                                )
+                                Text(
+                                    text = "${addr.street}, ${addr.city} - ${addr.pincode}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = InkSecondary
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+            Button(
+                onClick = onAddAddressClick,
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = BrandBlue, contentColor = Color.White),
+                modifier = Modifier.fillMaxWidth().height(52.dp)
+            ) {
+                Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Add New Address", fontWeight = FontWeight.Bold)
+            }
+            Spacer(modifier = Modifier.height(24.dp))
+        }
+    }
+}
+
 @Composable
 fun MbFooter(
-    isLoggedIn: Boolean,
     onNavigate: (AppPage) -> Unit
 ) {
     val context = LocalContext.current
-    Column(
+    Surface(
+        color = SurfaceWhite,
+        border = BorderStroke(1.dp, BorderHairline),
+        shape = RoundedCornerShape(22.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .background(Gray900)
-            .padding(horizontal = 20.dp, vertical = 36.dp)
+            .padding(horizontal = 18.dp)
     ) {
-        // Brand block
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(BrandBlue),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = "MB",
-                    color = SurfaceWhite,
-                    fontFamily = OutfitFontFamily,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 16.sp
-                )
+        Column(modifier = Modifier.padding(20.dp)) {
+            Text(
+                text = BusinessInfo.NAME,
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                color = InkPrimary
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = BusinessInfo.ADDRESS_FULL,
+                style = MaterialTheme.typography.bodySmall,
+                color = InkSecondary
+            )
+            Text(
+                text = BusinessInfo.HOURS,
+                style = MaterialTheme.typography.bodySmall,
+                color = InkMuted
+            )
+
+            Spacer(modifier = Modifier.height(16.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                Button(
+                    onClick = {
+                        runCatching {
+                            context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:${BusinessInfo.PHONE_RAW}")))
+                        }
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = BrandBlue, contentColor = Color.White),
+                    contentPadding = PaddingValues(vertical = 12.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Filled.Call, contentDescription = null, modifier = Modifier.size(17.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Call Store", fontWeight = FontWeight.Bold)
+                }
+                OutlinedButton(
+                    onClick = {
+                        runCatching {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/${BusinessInfo.WHATSAPP_NUMBER}")))
+                        }
+                    },
+                    border = BorderStroke(1.dp, BorderStrong),
+                    shape = RoundedCornerShape(14.dp),
+                    contentPadding = PaddingValues(vertical = 12.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("WhatsApp", fontWeight = FontWeight.Bold, color = ActionGreen)
+                }
             }
-            Spacer(Modifier.width(12.dp))
-            Column {
-                Text(
-                    text = "MB Infoware",
-                    color = SurfaceWhite,
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                )
-                Text(
-                    text = "Since 1995",
-                    color = Slate400,
-                    style = MaterialTheme.typography.labelSmall
-                )
-            }
-        }
 
-        Spacer(Modifier.height(12.dp))
-        Text(
-            text = "Your trusted partner for premium tech solutions for nearly 30 years.",
-            color = Slate400,
-            style = MaterialTheme.typography.bodySmall
-        )
-        Spacer(Modifier.height(4.dp))
-        Text(
-            text = "Printers, accessories, consumables, quotes, and service support from one place.",
-            color = Slate500,
-            style = MaterialTheme.typography.bodySmall
-        )
-
-        Spacer(Modifier.height(24.dp))
-
-        // Quick Links + Support columns
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Text("Quick Links", color = SurfaceWhite, style = MaterialTheme.typography.titleSmall)
-                FooterLink("About Us") { onNavigate(AppPage.ABOUT) }
-                FooterLink("Shop") { onNavigate(AppPage.SHOP) }
-                FooterLink("Service") { onNavigate(AppPage.SERVICE) }
-                FooterLink("Contact") { onNavigate(AppPage.CONTACT) }
-                FooterLink("My Account") { onNavigate(if (isLoggedIn) AppPage.ACCOUNT else AppPage.LOGIN) }
-            }
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Text("Support", color = SurfaceWhite, style = MaterialTheme.typography.titleSmall)
-                FooterLink("Track Order") { onNavigate(AppPage.TRACK_ORDER) }
-                FooterLink("Raise Service Ticket") { onNavigate(AppPage.SERVICE) }
-                FooterLink("FAQ") { onNavigate(AppPage.FAQ) }
-                FooterLink("WhatsApp Support") { openExternalUrl(context, BusinessInfo.whatsappUri()) }
-                FooterLink("Call Support") { openPhoneDialer(context) }
-            }
-        }
-
-        Spacer(Modifier.height(24.dp))
-        Text("Contact Us", color = SurfaceWhite, style = MaterialTheme.typography.titleSmall)
-        Spacer(Modifier.height(10.dp))
-
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Spacer(modifier = Modifier.height(16.dp))
+            HorizontalDivider(color = BorderHairline)
+            Spacer(modifier = Modifier.height(14.dp))
             Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.clickable { openPhoneDialer(context) }
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Icon(Icons.Outlined.Phone, contentDescription = null, tint = BrandBlue300, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(8.dp))
-                Text(BusinessInfo.PHONE, color = Slate400, style = MaterialTheme.typography.bodySmall)
-            }
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.clickable { openEmailClient(context) }
-            ) {
-                Icon(Icons.Outlined.Email, contentDescription = null, tint = BrandBlue300, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(8.dp))
-                Text(BusinessInfo.EMAIL, color = Slate400, style = MaterialTheme.typography.bodySmall)
-            }
-            Row(verticalAlignment = Alignment.Top) {
-                Icon(Icons.Outlined.LocationOn, contentDescription = null, tint = BrandBlue300, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(8.dp))
-                Text(BusinessInfo.LOCATION, color = Slate400, style = MaterialTheme.typography.bodySmall)
+                Text("About Us", color = InkSecondary, style = MaterialTheme.typography.labelLarge, modifier = Modifier.clickable { onNavigate(AppPage.ABOUT) })
+                Text("Contact", color = InkSecondary, style = MaterialTheme.typography.labelLarge, modifier = Modifier.clickable { onNavigate(AppPage.CONTACT) })
+                Text("Help & FAQ", color = InkSecondary, style = MaterialTheme.typography.labelLarge, modifier = Modifier.clickable { onNavigate(AppPage.FAQ) })
+                Text("Directions", color = BrandBlue, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold), modifier = Modifier.clickable {
+                    val uri = Uri.parse("geo:0,0?q=${Uri.encode(BusinessInfo.MAPS_QUERY)}")
+                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, uri)) }
+                })
             }
         }
-
-        Spacer(Modifier.height(24.dp))
-        HorizontalDivider(color = Slate800)
-        Spacer(Modifier.height(16.dp))
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Outlined.Shield, contentDescription = null, tint = BrandBlue300, modifier = Modifier.size(15.dp))
-                Spacer(Modifier.width(5.dp))
-                Text("100% Secure", color = Slate400, style = MaterialTheme.typography.labelSmall)
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Outlined.Verified, contentDescription = null, tint = BrandBlue300, modifier = Modifier.size(15.dp))
-                Spacer(Modifier.width(5.dp))
-                Text("Genuine Products", color = Slate400, style = MaterialTheme.typography.labelSmall)
-            }
-        }
-
-        Spacer(Modifier.height(10.dp))
-        Text(
-            text = "© 2026 MB Infoware. All rights reserved. | Smart Tech. Trusted Since 1995.",
-            color = Slate500,
-            style = MaterialTheme.typography.labelSmall
-        )
-        Spacer(Modifier.height(64.dp))
     }
-}
-
-@Composable
-private fun FooterLink(text: String, onClick: () -> Unit) {
-    Text(
-        text = text,
-        color = Slate400,
-        style = MaterialTheme.typography.bodySmall,
-        modifier = Modifier
-            .clickable { onClick() }
-            .padding(vertical = 2.dp)
-    )
 }

@@ -1,32 +1,45 @@
 package com.mbinfoware.app
 
+import android.graphics.Color
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.lifecycle.viewmodel.compose.viewModel
-import com.mbinfoware.app.ui.MbInfowareApp
+import androidx.core.view.WindowCompat
+import com.mbinfoware.app.security.configureAppCheck
+import com.mbinfoware.app.ui.MbInfowareRoot
 import com.mbinfoware.app.ui.theme.MbInfowareTheme
-import com.mbinfoware.app.ui.viewmodel.StoreViewModel
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Configure Firebase App Check with launch intent before any UI, ViewModels, or Firebase calls
+        configureAppCheck(this, intent)
         enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.light(
-                android.graphics.Color.TRANSPARENT,
-                android.graphics.Color.TRANSPARENT
-            ),
-            navigationBarStyle = SystemBarStyle.light(
-                android.graphics.Color.TRANSPARENT,
-                android.graphics.Color.TRANSPARENT
-            )
+            statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
         )
         setContent {
             MbInfowareTheme {
-                val viewModel: StoreViewModel = viewModel()
-                MbInfowareApp(viewModel = viewModel)
+                MbInfowareRoot(
+                    onSplashActiveChanged = { isSplashActive ->
+                        val controller = WindowCompat.getInsetsController(window, window.decorView)
+                        controller.isAppearanceLightStatusBars = !isSplashActive
+                        controller.isAppearanceLightNavigationBars = !isSplashActive
+                    },
+                    onToggleScreenShield = { enabled ->
+                        if (enabled) {
+                            window.setFlags(
+                                WindowManager.LayoutParams.FLAG_SECURE,
+                                WindowManager.LayoutParams.FLAG_SECURE
+                            )
+                        } else {
+                            window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                        }
+                    }
+                )
             }
         }
     }

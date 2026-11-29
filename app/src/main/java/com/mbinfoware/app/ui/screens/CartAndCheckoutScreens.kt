@@ -4,7 +4,6 @@ import android.content.Intent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -12,32 +11,36 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.CreditCard
 import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.ShoppingCart
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -46,543 +49,451 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
-import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import com.mbinfoware.app.data.model.AppPage
 import com.mbinfoware.app.data.model.BusinessInfo
-import com.mbinfoware.app.data.model.CartItem
-import com.mbinfoware.app.data.model.OrderCustomerInfo
+import com.mbinfoware.app.data.model.InputValidators
+import com.mbinfoware.app.data.model.OrderLineItem
 import com.mbinfoware.app.data.model.OrderRecord
-import com.mbinfoware.app.data.model.SavedAddress
-import com.mbinfoware.app.data.model.UserProfile
-import com.mbinfoware.app.data.model.formatDisplayDate
+import com.mbinfoware.app.data.model.Product
 import com.mbinfoware.app.data.model.formatInr
+import com.mbinfoware.app.data.model.formatTimestamp
+import com.mbinfoware.app.ui.components.productDrawableForKey
+import com.mbinfoware.app.ui.theme.ActionGreen
+import com.mbinfoware.app.ui.theme.ActionGreenDeep
+import com.mbinfoware.app.ui.theme.ActionGreenSoft
+import com.mbinfoware.app.ui.theme.BorderHairline
 import com.mbinfoware.app.ui.theme.BrandBlue
-import com.mbinfoware.app.ui.theme.BrandBlue100
-import com.mbinfoware.app.ui.theme.BrandSoft
-import com.mbinfoware.app.ui.theme.DangerRed
-import com.mbinfoware.app.ui.theme.OutfitFontFamily
-import com.mbinfoware.app.ui.theme.Slate100
-import com.mbinfoware.app.ui.theme.Slate200
-import com.mbinfoware.app.ui.theme.Slate300
-import com.mbinfoware.app.ui.theme.Slate400
-import com.mbinfoware.app.ui.theme.Slate50
-import com.mbinfoware.app.ui.theme.Slate500
-import com.mbinfoware.app.ui.theme.Slate600
-import com.mbinfoware.app.ui.theme.Slate700
-import com.mbinfoware.app.ui.theme.Slate900
-import com.mbinfoware.app.ui.theme.SuccessBorder
-import com.mbinfoware.app.ui.theme.SuccessEmerald
-import com.mbinfoware.app.ui.theme.SuccessSoft
-import com.mbinfoware.app.ui.theme.SuccessText
+import com.mbinfoware.app.ui.theme.BrandBlueBorder
+import com.mbinfoware.app.ui.theme.BrandBlueSoft
+import com.mbinfoware.app.ui.theme.CanvasBg
+import com.mbinfoware.app.ui.theme.InkMuted
+import com.mbinfoware.app.ui.theme.InkPrimary
+import com.mbinfoware.app.ui.theme.InkSecondary
 import com.mbinfoware.app.ui.theme.SurfaceWhite
-import com.mbinfoware.app.ui.theme.cyberGridBackground
+import com.mbinfoware.app.ui.viewmodel.StoreUiState
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CartBottomSheet(
-    cart: List<CartItem>,
-    subtotal: Double,
-    shipping: Double,
-    total: Double,
+    state: StoreUiState,
     onDismiss: () -> Unit,
-    onUpdateQuantity: (Int, Int) -> Unit,
-    onRemoveItem: (Int) -> Unit,
-    onProceedToCheckout: () -> Unit
+    onIncrement: (Product) -> Unit,
+    onDecrement: (String) -> Unit,
+    onRemove: (String) -> Unit,
+    onProceedCheckout: () -> Unit
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = SurfaceWhite,
-        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+        containerColor = CanvasBg
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 24.dp)
-                .testTag("cart_sheet")
+                .padding(horizontal = 18.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Shopping Cart", style = MaterialTheme.typography.headlineSmall.copy(color = Slate900))
+                Column {
+                    Text("Your Cart", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold), color = InkPrimary)
+                    Text("Fast delivery in Surendranagar", style = MaterialTheme.typography.bodySmall, color = ActionGreen)
+                }
                 IconButton(onClick = onDismiss) {
-                    Icon(Icons.Filled.Close, contentDescription = "Close cart", tint = Slate600)
+                    Icon(Icons.Filled.Close, contentDescription = "Close cart", tint = InkSecondary)
                 }
             }
-            HorizontalDivider(color = Slate200)
-            Spacer(Modifier.height(14.dp))
 
-            if (cart.isEmpty()) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 32.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
+            Spacer(modifier = Modifier.height(14.dp))
+
+            if (state.cartItems.isEmpty()) {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = SurfaceWhite,
+                    border = BorderStroke(1.dp, BorderHairline),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Icon(
-                        Icons.Filled.ShoppingCart,
-                        contentDescription = null,
-                        tint = Slate400,
-                        modifier = Modifier.size(56.dp)
+                    Text(
+                        text = "Your cart is empty. Add any product from the shop to get started.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = InkSecondary,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(24.dp)
                     )
-                    Spacer(Modifier.height(12.dp))
-                    Text("Your cart is empty", style = MaterialTheme.typography.titleLarge.copy(color = Slate900))
-                    Spacer(Modifier.height(4.dp))
-                    Text("Add some products to get started", style = MaterialTheme.typography.bodyMedium.copy(color = Slate600))
-                    Spacer(Modifier.height(18.dp))
-                    Button(
-                        onClick = onDismiss,
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = BrandBlue)
-                    ) {
-                        Text("Continue Shopping")
-                    }
                 }
             } else {
-                Column(
-                    modifier = Modifier
-                        .heightIn(max = 320.dp)
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                LazyColumn(
+                    modifier = Modifier.fillMaxWidth().height(250.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    cart.forEach { item ->
+                    items(state.cartItems, key = { it.productId }) { entry ->
+                        val matchingProduct = state.products.firstOrNull { it.id == entry.productId }
+                            ?: Product(
+                                id = entry.productId,
+                                name = entry.productName,
+                                category = entry.category,
+                                price = entry.price,
+                                mrp = entry.mrp,
+                                imageKey = entry.imageKey
+                            )
                         Surface(
-                            color = Slate50,
-                            shape = RoundedCornerShape(16.dp),
-                            border = BorderStroke(1.dp, Slate200),
+                            shape = RoundedCornerShape(18.dp),
+                            color = SurfaceWhite,
+                            border = BorderStroke(1.dp, BorderHairline),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Column(modifier = Modifier.padding(14.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Image(
-                                        painter = painterResource(id = item.product.drawableRes()),
-                                        contentDescription = item.product.name,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier
-                                            .size(64.dp)
-                                            .clip(RoundedCornerShape(10.dp))
-                                    )
-                                    Spacer(Modifier.width(12.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = item.product.name,
-                                            style = MaterialTheme.typography.titleSmall.copy(color = Slate900),
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Spacer(Modifier.height(4.dp))
-                                        Text(
-                                            text = formatInr(item.product.price),
-                                            style = MaterialTheme.typography.titleSmall.copy(color = BrandBlue, fontWeight = FontWeight.Bold)
-                                        )
-                                    }
-                                    IconButton(onClick = { onRemoveItem(item.product.id) }) {
-                                        Icon(Icons.Filled.DeleteOutline, contentDescription = "Remove item", tint = DangerRed)
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Image(
+                                    painter = painterResource(id = productDrawableForKey(entry.imageKey)),
+                                    contentDescription = entry.productName,
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier
+                                        .size(56.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(CanvasBg)
+                                        .padding(6.dp)
+                                )
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(entry.productName, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = InkPrimary, maxLines = 1)
+                                    Text("${formatInr(entry.price)} × ${entry.quantity}", style = MaterialTheme.typography.bodySmall, color = InkSecondary)
+                                }
+                                Surface(shape = RoundedCornerShape(12.dp), color = BrandBlue) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier
+                                                .size(40.dp)
+                                                .clickable { onDecrement(entry.productId) }
+                                                .testTag("cart_decrement_${entry.productId}")
+                                        ) {
+                                            Icon(Icons.Filled.Remove, contentDescription = "Decrease quantity", tint = Color.White, modifier = Modifier.size(18.dp))
+                                        }
+                                        Text("${entry.quantity}", color = Color.White, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 4.dp))
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier
+                                                .size(40.dp)
+                                                .clickable { onIncrement(matchingProduct) }
+                                                .testTag("cart_increment_${entry.productId}")
+                                        ) {
+                                            Icon(Icons.Filled.Add, contentDescription = "Increase quantity", tint = Color.White, modifier = Modifier.size(18.dp))
+                                        }
                                     }
                                 }
-                                Spacer(Modifier.height(10.dp))
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                IconButton(
+                                    onClick = { onRemove(entry.productId) },
+                                    modifier = Modifier.size(44.dp).testTag("cart_remove_${entry.productId}")
                                 ) {
-                                    Surface(
-                                        onClick = { onUpdateQuantity(item.product.id, item.quantity - 1) },
-                                        shape = RoundedCornerShape(8.dp),
-                                        color = SurfaceWhite,
-                                        border = BorderStroke(1.dp, Slate300),
-                                        modifier = Modifier.size(34.dp)
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Icon(Icons.Filled.Remove, contentDescription = "Decrease quantity", modifier = Modifier.size(16.dp))
-                                        }
-                                    }
-                                    Text(
-                                        text = item.quantity.toString(),
-                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
-                                    )
-                                    Surface(
-                                        onClick = { onUpdateQuantity(item.product.id, item.quantity + 1) },
-                                        shape = RoundedCornerShape(8.dp),
-                                        color = SurfaceWhite,
-                                        border = BorderStroke(1.dp, Slate300),
-                                        modifier = Modifier.size(34.dp)
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Icon(Icons.Filled.Add, contentDescription = "Increase quantity", modifier = Modifier.size(16.dp))
-                                        }
-                                    }
+                                    Icon(Icons.Filled.DeleteOutline, contentDescription = "Remove item", tint = InkMuted, modifier = Modifier.size(20.dp))
                                 }
                             }
                         }
                     }
                 }
 
-                Spacer(Modifier.height(16.dp))
-                HorizontalDivider(color = Slate200)
-                Spacer(Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(14.dp))
 
-                SummaryRow("Subtotal", formatInr(subtotal))
-                Spacer(Modifier.height(4.dp))
-                SummaryRow("Shipping", if (shipping == 0.0) "FREE" else formatInr(shipping))
-                Spacer(Modifier.height(8.dp))
-                HorizontalDivider(color = Slate300)
-                Spacer(Modifier.height(8.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = SurfaceWhite,
+                    border = BorderStroke(1.dp, BorderHairline),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("Total", style = MaterialTheme.typography.titleLarge.copy(color = Slate900))
-                    Text(formatInr(total), style = MaterialTheme.typography.titleLarge.copy(color = Slate900))
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Price Summary", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = InkPrimary)
+                        BillRow("Items Total", formatInr(state.cartSubtotal))
+                        if (state.cartSavings > 0L) {
+                            BillRow("You Save", "- ${formatInr(state.cartSavings)}", ActionGreen)
+                        }
+                        BillRow("GST (18%)", formatInr(state.cartGst))
+                        BillRow(
+                            "Delivery",
+                            if (state.cartShipping == 0L) "FREE" else formatInr(state.cartShipping),
+                            if (state.cartShipping == 0L) ActionGreen else InkPrimary
+                        )
+                        HorizontalDivider(color = BorderHairline, modifier = Modifier.padding(vertical = 4.dp))
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Total to Pay", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold), color = InkPrimary)
+                            Text(formatInr(state.cartGrandTotal), style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold), color = InkPrimary)
+                        }
+                    }
                 }
 
-                Spacer(Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(16.dp))
+
                 Button(
-                    onClick = onProceedToCheckout,
-                    shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = BrandBlue),
-                    contentPadding = PaddingValues(vertical = 15.dp),
+                    onClick = onProceedCheckout,
+                    shape = RoundedCornerShape(16.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = ActionGreenDeep, contentColor = Color.White),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .testTag("proceed_to_checkout_button")
+                        .height(54.dp)
+                        .testTag("cart_proceed_checkout_button")
                 ) {
-                    Text("Proceed to Checkout", style = MaterialTheme.typography.titleMedium.copy(color = SurfaceWhite))
-                }
-
-                if (subtotal > 0 && subtotal < 10000.0) {
-                    Spacer(Modifier.height(8.dp))
                     Text(
-                        text = "Add ${formatInr(10000.0 - subtotal)} more for FREE shipping",
-                        style = MaterialTheme.typography.bodySmall.copy(color = Slate600),
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.fillMaxWidth()
+                        text = "Continue to Checkout • ${formatInr(state.cartGrandTotal)}",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                        color = Color.White
                     )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
                 }
             }
+            Spacer(modifier = Modifier.height(22.dp))
         }
     }
 }
 
 @Composable
-private fun SummaryRow(label: String, value: String) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Text(label, style = MaterialTheme.typography.bodyMedium.copy(color = Slate600))
-        Text(value, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold, color = Slate900))
+private fun BillRow(label: String, value: String, valueColor: Color = InkPrimary) {
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(label, style = MaterialTheme.typography.bodyMedium, color = InkSecondary)
+        Text(value, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold), color = valueColor)
     }
 }
 
 @Composable
 fun CheckoutScreen(
-    user: UserProfile?,
-    defaultAddress: SavedAddress?,
-    cart: List<CartItem>,
-    subtotal: Double,
-    shipping: Double,
-    total: Double,
-    onBackToCart: () -> Unit,
-    onPlaceOrder: (OrderCustomerInfo, String) -> Unit
+    state: StoreUiState,
+    onBack: () -> Unit,
+    onPlaceOrder: (
+        name: String,
+        email: String,
+        phone: String,
+        address: String,
+        city: String,
+        pincode: String,
+        paymentMethod: String,
+        deliveryNote: String
+    ) -> Unit
 ) {
-    var step by remember { mutableIntStateOf(1) }
-    val nameParts = remember(user) { (user?.name ?: "").trim().split(" ") }
+    val defaultAddr = state.primaryAddress
+    val profile = state.userProfile
 
-    var firstName by remember { mutableStateOf(defaultAddress?.firstName?.ifBlank { null } ?: nameParts.firstOrNull().orEmpty()) }
-    var lastName by remember { mutableStateOf(defaultAddress?.lastName?.ifBlank { null } ?: nameParts.drop(1).joinToString(" ")) }
-    var email by remember { mutableStateOf(user?.email.orEmpty()) }
-    var phone by remember { mutableStateOf(defaultAddress?.phone?.ifBlank { null } ?: user?.phone.orEmpty()) }
+    var name by remember(profile?.id, defaultAddr?.id) { mutableStateOf(defaultAddr?.recipientName ?: profile?.name.orEmpty()) }
+    var email by remember(profile?.id) { mutableStateOf(profile?.email.orEmpty()) }
+    var phone by remember(profile?.id, defaultAddr?.id) { mutableStateOf(defaultAddr?.phone ?: profile?.phone.orEmpty()) }
+    var street by remember(defaultAddr?.id) { mutableStateOf(defaultAddr?.street.orEmpty()) }
+    var city by remember(defaultAddr?.id) { mutableStateOf(defaultAddr?.city ?: BusinessInfo.CITY) }
+    var pincode by remember(defaultAddr?.id) { mutableStateOf(defaultAddr?.pincode ?: BusinessInfo.PINCODE) }
+    val paymentMethod = InputValidators.PAYMENT_CASH_ON_DELIVERY
+    var deliveryNote by remember { mutableStateOf("") }
 
-    var address by remember { mutableStateOf(defaultAddress?.street.orEmpty()) }
-    var city by remember { mutableStateOf(defaultAddress?.city.orEmpty()) }
-    var state by remember { mutableStateOf(defaultAddress?.state ?: "Gujarat") }
-    var pincode by remember { mutableStateOf(defaultAddress?.pincode.orEmpty()) }
-    var paymentMethod by remember { mutableStateOf("cod") }
-    var errorMsg by remember { mutableStateOf("") }
+    val quickNotes = listOf("Call when you arrive", "Need GST Bill", "Pickup at Mega Mall")
+
+    val canSubmit = !state.isBusy &&
+        state.cartItems.isNotEmpty() &&
+        InputValidators.isValidCheckoutInput(
+            customerName = name,
+            customerEmail = email,
+            customerPhone = phone,
+            customerAddress = street,
+            customerCity = city,
+            customerPincode = pincode,
+            paymentMethod = paymentMethod
+        )
 
     Column(
         modifier = Modifier
-            .fillMaxWidth()
-            .cyberGridBackground()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 20.dp)
-            .testTag("checkout_screen")
+            .fillMaxSize()
+            .background(CanvasBg)
+            .statusBarsPadding()
+            .navigationBarsPadding()
     ) {
-        // 3-Step Indicator
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.Center,
-            verticalAlignment = Alignment.CenterVertically
+        LazyColumn(
+            modifier = Modifier.weight(1f),
+            contentPadding = PaddingValues(18.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            CheckoutStepPill(number = 1, label = "Contact", active = step >= 1)
-            Box(Modifier.width(24.dp).height(2.dp).background(if (step >= 2) BrandBlue else Slate300))
-            CheckoutStepPill(number = 2, label = "Shipping", active = step >= 2)
-            Box(Modifier.width(24.dp).height(2.dp).background(if (step >= 3) BrandBlue else Slate300))
-            CheckoutStepPill(number = 3, label = "Payment", active = step >= 3)
-        }
-
-        Spacer(Modifier.height(20.dp))
-
-        Card(
-            shape = RoundedCornerShape(22.dp),
-            colors = CardDefaults.cardColors(containerColor = SurfaceWhite),
-            elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                TextButton(
-                    onClick = onBackToCart,
-                    contentPadding = PaddingValues(0.dp)
-                ) {
-                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = null, tint = BrandBlue)
-                    Text("Back to Cart", color = BrandBlue, fontWeight = FontWeight.SemiBold)
+            item {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Go back", tint = InkPrimary)
+                    }
+                    Column {
+                        Text("Complete Your Order", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold), color = InkPrimary)
+                        Text("Safe & Simple Checkout • GST Bill Included", style = MaterialTheme.typography.bodySmall, color = ActionGreen)
+                    }
                 }
+            }
 
-                when (step) {
-                    1 -> {
-                        Text("Contact Information", style = MaterialTheme.typography.headlineSmall.copy(color = Slate900))
-                        OutlinedTextField(value = firstName, onValueChange = { firstName = it }, label = { Text("First Name *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                        OutlinedTextField(value = lastName, onValueChange = { lastName = it }, label = { Text("Last Name *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                        OutlinedTextField(value = email, onValueChange = { email = it }, label = { Text("Email *") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), singleLine = true, modifier = Modifier.fillMaxWidth())
-                        OutlinedTextField(value = phone, onValueChange = { phone = it }, label = { Text("Phone *") }, placeholder = { Text("+91 9426218263") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone), singleLine = true, modifier = Modifier.fillMaxWidth())
+            // 1. Delivery Address
+            item {
+                Card(
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = SurfaceWhite),
+                    border = BorderStroke(1.dp, BorderHairline),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text("1. Where should we deliver?", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = InkPrimary)
+                        OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Your Full Name *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(value = phone, onValueChange = { phone = it }, label = { Text("Phone Number *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(value = email, onValueChange = { email = it }, label = { Text("Email for Bill *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(value = street, onValueChange = { street = it }, label = { Text("House / Shop / Street Address *") }, modifier = Modifier.fillMaxWidth())
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            OutlinedTextField(value = city, onValueChange = { city = it }, label = { Text("City *") }, singleLine = true, modifier = Modifier.weight(1f))
+                            OutlinedTextField(value = pincode, onValueChange = { pincode = it }, label = { Text("Pincode *") }, singleLine = true, modifier = Modifier.weight(1f))
+                        }
                     }
-                    2 -> {
-                        Text("Shipping Address", style = MaterialTheme.typography.headlineSmall.copy(color = Slate900))
-                        OutlinedTextField(value = address, onValueChange = { address = it }, label = { Text("Street Address *") }, minLines = 3, modifier = Modifier.fillMaxWidth())
-                        OutlinedTextField(value = city, onValueChange = { city = it }, label = { Text("City *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                        OutlinedTextField(value = state, onValueChange = { state = it }, label = { Text("State *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                        OutlinedTextField(value = pincode, onValueChange = { pincode = it }, label = { Text("PIN Code *") }, placeholder = { Text("363002") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.fillMaxWidth())
-                    }
-                    3 -> {
-                        Text("Payment Method", style = MaterialTheme.typography.headlineSmall.copy(color = Slate900))
-                        PaymentOptionCard(
-                            title = "Cash on Delivery",
-                            subtitle = "Pay when you receive your order",
-                            selected = paymentMethod == "cod",
-                            onClick = { paymentMethod = "cod" }
-                        )
-                        PaymentOptionCard(
-                            title = "Online Payment",
-                            subtitle = "UPI, Cards, Net Banking",
-                            selected = paymentMethod == "online",
-                            onClick = { paymentMethod = "online" }
-                        )
+                }
+            }
+
+            // 2. Payment Method (Cash on Delivery Only)
+            item {
+                Card(
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = SurfaceWhite),
+                    border = BorderStroke(1.dp, BorderHairline),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("2. Payment Method", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = InkPrimary)
                         Surface(
-                            color = SuccessSoft,
-                            border = BorderStroke(1.dp, SuccessBorder),
                             shape = RoundedCornerShape(14.dp),
+                            color = BrandBlueSoft,
+                            border = BorderStroke(1.2.dp, BrandBlue),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text("Order Summary", style = MaterialTheme.typography.titleSmall.copy(color = SuccessText))
-                                Text("Name: $firstName $lastName", style = MaterialTheme.typography.bodySmall.copy(color = SuccessText))
-                                Text("Email: $email", style = MaterialTheme.typography.bodySmall.copy(color = SuccessText))
-                                Text("Phone: $phone", style = MaterialTheme.typography.bodySmall.copy(color = SuccessText))
-                                Text("Address: $address, $city, $state - $pincode", style = MaterialTheme.typography.bodySmall.copy(color = SuccessText))
-                                Text("Payment: ${if (paymentMethod == "cod") "Cash on Delivery" else "Online Payment"}", style = MaterialTheme.typography.bodySmall.copy(color = SuccessText))
+                            Row(
+                                modifier = Modifier.padding(16.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Cash on Delivery",
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = InkPrimary
+                                    )
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = "Pay when your order arrives at your doorstep. Official GST tax bill included.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = InkSecondary
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Icon(Icons.Filled.CheckCircle, contentDescription = "Selected", tint = BrandBlue, modifier = Modifier.size(22.dp))
                             }
                         }
                     }
                 }
+            }
 
-                if (errorMsg.isNotEmpty()) {
-                    Text(errorMsg, color = DangerRed, style = MaterialTheme.typography.bodySmall)
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+            // 3. Optional Note
+            item {
+                Card(
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = SurfaceWhite),
+                    border = BorderStroke(1.dp, BorderHairline),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    if (step > 1) {
-                        OutlinedButton(
-                            onClick = { step -= 1; errorMsg = "" },
-                            shape = RoundedCornerShape(12.dp),
-                            contentPadding = PaddingValues(vertical = 14.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text("Previous")
-                        }
-                    }
-                    Button(
-                        onClick = {
-                            when (step) {
-                                1 -> {
-                                    if (firstName.isBlank() || email.isBlank() || phone.isBlank()) {
-                                        errorMsg = "Please complete required contact details."
-                                    } else {
-                                        errorMsg = ""
-                                        step = 2
-                                    }
-                                }
-                                2 -> {
-                                    if (address.isBlank() || city.isBlank() || state.isBlank() || pincode.isBlank()) {
-                                        errorMsg = "Please complete all shipping address fields."
-                                    } else {
-                                        errorMsg = ""
-                                        step = 3
-                                    }
-                                }
-                                3 -> {
-                                    onPlaceOrder(
-                                        OrderCustomerInfo(
-                                            firstName = firstName.trim(),
-                                            lastName = lastName.trim(),
-                                            email = email.trim(),
-                                            phone = phone.trim(),
-                                            address = address.trim(),
-                                            city = city.trim(),
-                                            state = state.trim(),
-                                            pincode = pincode.trim()
+                    Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("3. Delivery Note (Optional)", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = InkPrimary)
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(quickNotes) { note ->
+                                val selected = deliveryNote == note
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = if (selected) BrandBlueSoft else CanvasBg,
+                                    border = BorderStroke(1.dp, if (selected) BrandBlueBorder else BorderHairline),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .clickable { deliveryNote = if (selected) "" else note }
+                                ) {
+                                    Text(
+                                        text = note,
+                                        style = MaterialTheme.typography.labelLarge.copy(
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
                                         ),
-                                        paymentMethod
+                                        color = if (selected) BrandBlue else InkSecondary,
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
                                     )
                                 }
                             }
-                        },
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = BrandBlue),
-                        contentPadding = PaddingValues(vertical = 14.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("checkout_next_button")
-                    ) {
-                        Text(if (step == 3) "Place Order" else "Continue")
+                        }
+                    }
+                }
+            }
+
+            // 4. Total Summary
+            item {
+                Card(
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = SurfaceWhite),
+                    border = BorderStroke(1.dp, BorderHairline),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("4. Final Total (${state.cartCount} items)", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = InkPrimary)
+                        BillRow("Items Total", formatInr(state.cartSubtotal))
+                        BillRow("GST (18%)", formatInr(state.cartGst))
+                        BillRow("Delivery", if (state.cartShipping == 0L) "FREE" else formatInr(state.cartShipping), ActionGreen)
+                        HorizontalDivider(color = BorderHairline, modifier = Modifier.padding(vertical = 4.dp))
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Amount to Pay", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold), color = InkPrimary)
+                            Text(formatInr(state.cartGrandTotal), style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold), color = BrandBlue)
+                        }
                     }
                 }
             }
         }
 
-        Spacer(Modifier.height(16.dp))
-
-        // Order Summary Card
-        Card(
-            shape = RoundedCornerShape(22.dp),
-            colors = CardDefaults.cardColors(containerColor = SurfaceWhite),
-            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+        // Sticky Place Order Footer
+        Surface(
+            color = SurfaceWhite,
+            border = BorderStroke(1.dp, BorderHairline),
+            shadowElevation = 6.dp,
             modifier = Modifier.fillMaxWidth()
         ) {
-            Column(modifier = Modifier.padding(20.dp)) {
-                Text("Order Summary", style = MaterialTheme.typography.titleLarge.copy(color = Slate900))
-                Spacer(Modifier.height(12.dp))
-                cart.forEach { item ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Image(
-                            painter = painterResource(id = item.product.drawableRes()),
-                            contentDescription = item.product.name,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.size(52.dp).clip(RoundedCornerShape(8.dp))
-                        )
-                        Spacer(Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(item.product.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text("Qty: ${item.quantity}", style = MaterialTheme.typography.bodySmall.copy(color = Slate500))
-                        }
+            Box(modifier = Modifier.padding(16.dp)) {
+                Button(
+                    onClick = {
+                        onPlaceOrder(name, email, phone, street, city, pincode, paymentMethod, deliveryNote)
+                    },
+                    enabled = canSubmit,
+                    shape = RoundedCornerShape(16.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = ActionGreenDeep, contentColor = Color.White),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(54.dp)
+                        .testTag("checkout_place_order_button")
+                ) {
+                    if (state.isBusy) {
+                        CircularProgressIndicator(modifier = Modifier.size(22.dp), color = Color.White, strokeWidth = 2.5.dp)
+                    } else {
                         Text(
-                            formatInr(item.product.price * item.quantity),
-                            style = MaterialTheme.typography.titleSmall.copy(color = BrandBlue, fontWeight = FontWeight.Bold)
+                            text = "Confirm & Place Order • ${formatInr(state.cartGrandTotal)}",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                            color = Color.White
                         )
                     }
                 }
-                HorizontalDivider(color = Slate200, modifier = Modifier.padding(vertical = 12.dp))
-                SummaryRow("Subtotal", formatInr(subtotal))
-                Spacer(Modifier.height(4.dp))
-                SummaryRow("Shipping", if (shipping == 0.0) "FREE" else formatInr(shipping))
-                HorizontalDivider(color = Slate300, modifier = Modifier.padding(vertical = 10.dp))
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Total", style = MaterialTheme.typography.titleLarge.copy(color = Slate900))
-                    Text(formatInr(total), style = MaterialTheme.typography.titleLarge.copy(color = Slate900))
-                }
-            }
-        }
-        Spacer(Modifier.height(80.dp))
-    }
-}
-
-@Composable
-private fun CheckoutStepPill(number: Int, label: String, active: Boolean) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(
-            modifier = Modifier
-                .size(32.dp)
-                .clip(CircleShape)
-                .background(if (active) BrandBlue else Slate200),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = number.toString(),
-                color = if (active) SurfaceWhite else Slate600,
-                fontWeight = FontWeight.Bold,
-                fontSize = 14.sp
-            )
-        }
-        Spacer(Modifier.width(6.dp))
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium.copy(color = if (active) BrandBlue else Slate500)
-        )
-    }
-}
-
-@Composable
-private fun PaymentOptionCard(
-    title: String,
-    subtitle: String,
-    selected: Boolean,
-    onClick: () -> Unit
-) {
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(14.dp),
-        color = if (selected) BrandSoft else SurfaceWhite,
-        border = BorderStroke(if (selected) 2.dp else 1.dp, if (selected) BrandBlue else Slate300),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(12.dp)
-        ) {
-            RadioButton(
-                selected = selected,
-                onClick = onClick,
-                colors = RadioButtonDefaults.colors(selectedColor = BrandBlue)
-            )
-            Column {
-                Text(title, style = MaterialTheme.typography.titleSmall.copy(color = Slate900))
-                Text(subtitle, style = MaterialTheme.typography.bodySmall.copy(color = Slate600))
             }
         }
     }
@@ -590,356 +501,185 @@ private fun PaymentOptionCard(
 
 @Composable
 fun OrderConfirmationScreen(
-    order: OrderRecord?,
-    onContinueShopping: () -> Unit,
-    onTrackOrder: (String) -> Unit,
-    onViewInvoice: (OrderRecord) -> Unit
+    order: OrderRecord,
+    onViewInvoice: () -> Unit,
+    onTrackOrder: () -> Unit,
+    onContinueShopping: () -> Unit
 ) {
     Column(
         modifier = Modifier
-            .fillMaxWidth()
-            .cyberGridBackground()
+            .fillMaxSize()
+            .background(CanvasBg)
+            .statusBarsPadding()
+            .navigationBarsPadding()
             .verticalScroll(rememberScrollState())
-            .padding(20.dp)
-            .testTag("order_confirmation_screen")
+            .padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
     ) {
-        if (order == null) {
-            Card(
-                shape = RoundedCornerShape(22.dp),
-                colors = CardDefaults.cardColors(containerColor = SurfaceWhite),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(28.dp).fillMaxWidth(),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Text("No order found", style = MaterialTheme.typography.headlineSmall)
-                    Spacer(Modifier.height(12.dp))
-                    Button(onClick = onContinueShopping, colors = ButtonDefaults.buttonColors(containerColor = BrandBlue)) {
-                        Text("Continue Shopping")
-                    }
-                }
+        Surface(shape = CircleShape, color = ActionGreenSoft, modifier = Modifier.size(90.dp)) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(Icons.Filled.CheckCircle, contentDescription = "Confirmed", tint = ActionGreen, modifier = Modifier.size(54.dp))
             }
-            return
         }
+        Spacer(modifier = Modifier.height(18.dp))
+        Text("Order Placed!", style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.ExtraBold), color = InkPrimary)
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = "Thank you! Order ${order.orderNumber} is confirmed and we are preparing it now.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = InkSecondary,
+            textAlign = TextAlign.Center
+        )
 
+        Spacer(modifier = Modifier.height(20.dp))
         Card(
-            shape = RoundedCornerShape(24.dp),
+            shape = RoundedCornerShape(22.dp),
             colors = CardDefaults.cardColors(containerColor = SurfaceWhite),
-            elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
+            border = BorderStroke(1.dp, BorderHairline),
             modifier = Modifier.fillMaxWidth()
         ) {
-            Column(
-                modifier = Modifier.padding(24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(72.dp)
-                        .clip(CircleShape)
-                        .background(SuccessSoft),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = SuccessEmerald, modifier = Modifier.size(44.dp))
-                }
-                Spacer(Modifier.height(16.dp))
-                Text(
-                    "Order Placed Successfully!",
-                    style = MaterialTheme.typography.headlineMedium.copy(color = Slate900),
-                    textAlign = TextAlign.Center
-                )
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    "Thank you for your purchase. Your order has been confirmed.",
-                    style = MaterialTheme.typography.bodyMedium.copy(color = Slate600),
-                    textAlign = TextAlign.Center
-                )
-
-                Spacer(Modifier.height(20.dp))
-                Surface(
-                    color = BrandSoft,
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(18.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Text("Order Number", style = MaterialTheme.typography.labelMedium.copy(color = Slate600))
-                        Text(order.orderNumber, style = MaterialTheme.typography.headlineSmall.copy(color = BrandBlue))
-                        Spacer(Modifier.height(8.dp))
-                        Text("Order Date", style = MaterialTheme.typography.labelMedium.copy(color = Slate600))
-                        Text(formatDisplayDate(order.createdAt), style = MaterialTheme.typography.titleSmall.copy(color = Slate900))
-                    }
-                }
-
-                Spacer(Modifier.height(20.dp))
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    Text("Order Details", style = MaterialTheme.typography.titleMedium.copy(color = Slate900))
-                    Spacer(Modifier.height(10.dp))
-                    order.items.forEach { item ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text("${item.name} × ${item.quantity}", style = MaterialTheme.typography.bodyMedium.copy(color = Slate700), modifier = Modifier.weight(1f))
-                            Text(formatInr(item.price * item.quantity), style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold))
-                        }
-                    }
-                    HorizontalDivider(color = Slate200, modifier = Modifier.padding(vertical = 10.dp))
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("Total", style = MaterialTheme.typography.titleLarge)
-                        Text(formatInr(order.total), style = MaterialTheme.typography.titleLarge.copy(color = BrandBlue))
-                    }
-                }
-
-                Spacer(Modifier.height(18.dp))
-                HorizontalDivider(color = Slate200)
-                Spacer(Modifier.height(14.dp))
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    Text("Shipping Information", style = MaterialTheme.typography.titleMedium.copy(color = Slate900))
-                    Spacer(Modifier.height(6.dp))
-                    Text("${order.customer.firstName} ${order.customer.lastName}", style = MaterialTheme.typography.titleSmall)
-                    Text(order.customer.email, style = MaterialTheme.typography.bodySmall.copy(color = Slate600))
-                    Text(order.customer.phone, style = MaterialTheme.typography.bodySmall.copy(color = Slate600))
-                    Text("${order.customer.address}, ${order.customer.city}, ${order.customer.state} - ${order.customer.pincode}", style = MaterialTheme.typography.bodySmall.copy(color = Slate600))
-                }
-
-                Spacer(Modifier.height(22.dp))
-                Button(
-                    onClick = onContinueShopping,
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = BrandBlue),
-                    contentPadding = PaddingValues(vertical = 14.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("Continue Shopping")
-                }
-                Spacer(Modifier.height(10.dp))
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedButton(
-                        onClick = { onTrackOrder(order.orderNumber) },
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.outlinedButtonColors(containerColor = BrandSoft, contentColor = BrandBlue),
-                        border = BorderStroke(1.dp, BrandBlue100),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text("Track Order")
-                    }
-                    OutlinedButton(
-                        onClick = { onViewInvoice(order) },
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text("View Invoice")
-                    }
-                }
+            Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                BillRow("Order Number", order.orderNumber)
+                BillRow("Payment", order.paymentMethod)
+                BillRow("Status", order.status, ActionGreen)
+                BillRow("Items", order.itemsSummary)
+                HorizontalDivider(color = BorderHairline, modifier = Modifier.padding(vertical = 4.dp))
+                BillRow("Total (incl. GST)", formatInr(order.total), BrandBlue)
             }
         }
-        Spacer(Modifier.height(80.dp))
+
+        Spacer(modifier = Modifier.height(22.dp))
+        Button(
+            onClick = onViewInvoice,
+            shape = RoundedCornerShape(14.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = BrandBlue, contentColor = Color.White),
+            modifier = Modifier.fillMaxWidth().height(52.dp)
+        ) {
+            Icon(Icons.AutoMirrored.Filled.ReceiptLong, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(8.dp))
+            Text("View & Share GST Bill", fontWeight = FontWeight.Bold)
+        }
+        Spacer(modifier = Modifier.height(10.dp))
+        OutlinedButton(
+            onClick = onTrackOrder,
+            shape = RoundedCornerShape(14.dp),
+            border = BorderStroke(1.dp, BrandBlueBorder),
+            modifier = Modifier.fillMaxWidth().height(50.dp)
+        ) {
+            Text("Track My Order", color = BrandBlue, fontWeight = FontWeight.Bold)
+        }
+        Spacer(modifier = Modifier.height(8.dp))
+        OutlinedButton(
+            onClick = onContinueShopping,
+            shape = RoundedCornerShape(14.dp),
+            border = BorderStroke(1.dp, BorderHairline),
+            modifier = Modifier.fillMaxWidth().height(50.dp)
+        ) {
+            Text("Back to Home", color = InkSecondary)
+        }
     }
 }
 
 @Composable
 fun TaxInvoiceDialog(
     order: OrderRecord,
+    items: List<OrderLineItem>,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+
+    fun buildShareText(): String = buildString {
+        appendLine("TAX INVOICE — ${BusinessInfo.NAME}")
+        appendLine("GSTIN: ${BusinessInfo.GSTIN}")
+        appendLine(BusinessInfo.ADDRESS_FULL)
+        appendLine("--------------------------------")
+        appendLine("Order #: ${order.orderNumber}")
+        appendLine("Date: ${formatTimestamp(order.createdAt)}")
+        appendLine("Customer: ${order.customerName} (${order.customerPhone})")
+        appendLine("Address: ${order.customerAddress}, ${order.customerCity} - ${order.customerPincode}")
+        appendLine("--------------------------------")
+        if (items.isNotEmpty()) {
+            items.forEach { appendLine("${it.productName} x${it.quantity} — ${formatInr(it.price * it.quantity)}") }
+        } else {
+            appendLine(order.itemsSummary)
+        }
+        appendLine("--------------------------------")
+        appendLine("Subtotal: ${formatInr(order.subtotal)}")
+        appendLine("GST (18%): ${formatInr(order.gst)}")
+        appendLine("Delivery: ${if (order.shipping == 0L) "FREE" else formatInr(order.shipping)}")
+        appendLine("GRAND TOTAL: ${formatInr(order.total)}")
+    }
 
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
-        Card(
-            shape = RoundedCornerShape(22.dp),
-            colors = CardDefaults.cardColors(containerColor = SurfaceWhite),
-            modifier = Modifier
-                .fillMaxWidth(0.95f)
-                .heightIn(max = 740.dp)
-                .testTag("tax_invoice_dialog")
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = SurfaceWhite,
+            border = BorderStroke(1.dp, BorderHairline),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 24.dp)
         ) {
-            Column {
-                // Dark top bar matching invoice-controls
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()).padding(22.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(Slate900)
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Filled.Description, contentDescription = null, tint = SurfaceWhite, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("Invoice Preview", style = MaterialTheme.typography.titleSmall.copy(color = SurfaceWhite))
+                    Column {
+                        Text("GST TAX BILL", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold), color = BrandBlue)
+                        Text("${BusinessInfo.NAME} • GSTIN: ${BusinessInfo.GSTIN}", style = MaterialTheme.typography.labelSmall, color = InkSecondary)
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        IconButton(onClick = {
-                            val summary = buildString {
-                                appendLine("M B Infoware — TAX INVOICE")
-                                appendLine("Invoice No: ${order.invoiceNumber}")
-                                appendLine("Order No: ${order.orderNumber}")
-                                appendLine("Date: ${formatDisplayDate(order.createdAt)}")
-                                appendLine("Bill To: ${order.customer.firstName} ${order.customer.lastName}")
-                                appendLine("Items:")
-                                order.items.forEach {
-                                    appendLine("- ${it.name} x${it.quantity} = ${formatInr(it.price * it.quantity)}")
-                                }
-                                appendLine("Grand Total: ${formatInr(order.total)}")
-                                appendLine("Contact: ${BusinessInfo.PHONE} | ${BusinessInfo.EMAIL}")
-                            }
-                            val share = Intent(Intent.ACTION_SEND).apply {
-                                type = "text/plain"
-                                putExtra(Intent.EXTRA_SUBJECT, "Invoice ${order.invoiceNumber} - M B Infoware")
-                                putExtra(Intent.EXTRA_TEXT, summary)
-                            }
-                            context.startActivity(Intent.createChooser(share, "Share Invoice"))
-                        }) {
-                            Icon(Icons.Filled.Share, contentDescription = "Share Invoice", tint = SurfaceWhite)
-                        }
-                        IconButton(onClick = onDismiss) {
-                            Icon(Icons.Filled.Close, contentDescription = "Close Invoice", tint = SurfaceWhite)
-                        }
+                    IconButton(onClick = onDismiss) { Icon(Icons.Filled.Close, contentDescription = "Close", tint = InkSecondary) }
+                }
+
+                HorizontalDivider(color = BorderHairline)
+                BillRow("Order Number", order.orderNumber)
+                BillRow("Date", formatTimestamp(order.createdAt))
+                BillRow("Status", order.status, ActionGreen)
+                BillRow("Customer", "${order.customerName} (${order.customerPhone})")
+                Text("${order.customerAddress}, ${order.customerCity} - ${order.customerPincode}", style = MaterialTheme.typography.bodySmall, color = InkSecondary)
+
+                HorizontalDivider(color = BorderHairline)
+                Text("Items", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = InkPrimary)
+                if (items.isEmpty()) {
+                    Text(order.itemsSummary, style = MaterialTheme.typography.bodyMedium, color = InkPrimary)
+                } else {
+                    items.forEach { item ->
+                        BillRow("${item.productName} ×${item.quantity}", formatInr(item.price * item.quantity))
                     }
                 }
 
-                Column(
-                    modifier = Modifier
-                        .verticalScroll(rememberScrollState())
-                        .padding(20.dp)
+                HorizontalDivider(color = BorderHairline)
+                BillRow("Subtotal", formatInr(order.subtotal))
+                BillRow("GST (18%)", formatInr(order.gst))
+                BillRow("Delivery", if (order.shipping == 0L) "FREE" else formatInr(order.shipping), ActionGreen)
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("Grand Total", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold), color = InkPrimary)
+                    Text(formatInr(order.total), style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold), color = BrandBlue)
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+                Button(
+                    onClick = {
+                        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_SUBJECT, "GST Bill ${order.orderNumber} — ${BusinessInfo.NAME}")
+                            putExtra(Intent.EXTRA_TEXT, buildShareText())
+                        }
+                        runCatching { context.startActivity(Intent.createChooser(sendIntent, "Share GST Bill")) }
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = BrandBlue, contentColor = Color.White),
+                    modifier = Modifier.fillMaxWidth().height(50.dp)
                 ) {
-                    // Header
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.Top
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(
-                                modifier = Modifier
-                                    .size(40.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(BrandBlue),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text("MB", color = SurfaceWhite, fontFamily = OutfitFontFamily, fontWeight = FontWeight.ExtraBold)
-                            }
-                            Spacer(Modifier.width(10.dp))
-                            Column {
-                                Text(BusinessInfo.NAME, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
-                                Text(BusinessInfo.TAGLINE, style = MaterialTheme.typography.labelSmall.copy(color = Slate500))
-                            }
-                        }
-                        Column(horizontalAlignment = Alignment.End) {
-                            Text("TAX INVOICE", style = MaterialTheme.typography.titleMedium.copy(color = BrandBlue, fontWeight = FontWeight.ExtraBold))
-                            Text("Invoice: ${order.invoiceNumber}", style = MaterialTheme.typography.labelSmall.copy(color = Slate600))
-                            Text("Date: ${formatDisplayDate(order.createdAt)}", style = MaterialTheme.typography.labelSmall.copy(color = Slate600))
-                            Text("Order: ${order.orderNumber}", style = MaterialTheme.typography.labelSmall.copy(color = Slate600))
-                        }
-                    }
-
-                    HorizontalDivider(color = Slate200, modifier = Modifier.padding(vertical = 14.dp))
-
-                    // From & Bill To
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("FROM", style = MaterialTheme.typography.labelSmall.copy(color = BrandBlue, fontWeight = FontWeight.Bold))
-                            Text(BusinessInfo.NAME, style = MaterialTheme.typography.titleSmall)
-                            Text(BusinessInfo.LOCATION, style = MaterialTheme.typography.bodySmall.copy(color = Slate600))
-                            Text("GSTIN: ${BusinessInfo.GSTIN}", style = MaterialTheme.typography.labelSmall.copy(color = Slate700))
-                        }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("BILL TO", style = MaterialTheme.typography.labelSmall.copy(color = BrandBlue, fontWeight = FontWeight.Bold))
-                            Text("${order.customer.firstName} ${order.customer.lastName}", style = MaterialTheme.typography.titleSmall)
-                            Text(order.customer.address, style = MaterialTheme.typography.bodySmall.copy(color = Slate600))
-                            Text("${order.customer.city}, ${order.customer.state} - ${order.customer.pincode}", style = MaterialTheme.typography.bodySmall.copy(color = Slate600))
-                            Text(order.customer.phone, style = MaterialTheme.typography.bodySmall.copy(color = Slate600))
-                        }
-                    }
-
-                    Spacer(Modifier.height(16.dp))
-
-                    // Items Table
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, Slate200),
-                        color = Slate50,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .background(Slate100)
-                                    .padding(horizontal = 12.dp, vertical = 10.dp)
-                            ) {
-                                Text("Item", style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1.7f))
-                                Text("Qty", style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center, modifier = Modifier.weight(0.5f))
-                                Text("Amount", style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.End, modifier = Modifier.weight(1f))
-                            }
-                            order.items.forEachIndexed { idx, item ->
-                                if (idx > 0) HorizontalDivider(color = Slate200)
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column(modifier = Modifier.weight(1.7f)) {
-                                        Text(item.name, style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold, color = Slate900))
-                                        Text("${item.brand} • ${formatInr(item.price)}", style = MaterialTheme.typography.labelSmall.copy(color = Slate500))
-                                    }
-                                    Text(item.quantity.toString(), style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center, modifier = Modifier.weight(0.5f))
-                                    Text(formatInr(item.price * item.quantity), style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold), textAlign = TextAlign.End, modifier = Modifier.weight(1f))
-                                }
-                            }
-                        }
-                    }
-
-                    Spacer(Modifier.height(14.dp))
-                    SummaryRow("Subtotal", formatInr(order.subtotal))
-                    Spacer(Modifier.height(4.dp))
-                    SummaryRow("Shipping", if (order.shipping == 0.0) "FREE" else formatInr(order.shipping))
-                    HorizontalDivider(color = Slate300, modifier = Modifier.padding(vertical = 8.dp))
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("Grand Total", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
-                        Text(formatInr(order.total), style = MaterialTheme.typography.titleMedium.copy(color = BrandBlue, fontWeight = FontWeight.ExtraBold))
-                    }
-
-                    Spacer(Modifier.height(14.dp))
-                    Surface(
-                        color = BrandSoft,
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(12.dp)
-                        ) {
-                            Icon(Icons.Filled.CreditCard, contentDescription = null, tint = BrandBlue, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                "Payment Method: ${if (order.paymentMethod == "cod") "Cash on Delivery" else "Online Payment"}",
-                                style = MaterialTheme.typography.labelMedium.copy(color = Slate900)
-                            )
-                        }
-                    }
-
-                    Spacer(Modifier.height(16.dp))
-                    Text(
-                        "Thank you for your purchase!",
-                        style = MaterialTheme.typography.titleSmall.copy(color = BrandBlue),
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        "This is a computer-generated invoice and does not require a signature.",
-                        style = MaterialTheme.typography.labelSmall.copy(color = Slate500),
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                    Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Share Bill", fontWeight = FontWeight.Bold)
                 }
             }
         }

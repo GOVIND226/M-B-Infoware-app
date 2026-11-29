@@ -1,564 +1,1036 @@
 package com.mbinfoware.app.ui.viewmodel
 
-import android.app.Application
-import androidx.lifecycle.AndroidViewModel
+import android.util.Log
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.FirebaseFirestoreException
+import com.mbinfoware.app.data.ai.AiChatMessage
+import com.mbinfoware.app.data.ai.AiChatUiState
+import com.mbinfoware.app.data.ai.StoreAiAssistant
 import com.mbinfoware.app.data.model.AppPage
-import com.mbinfoware.app.data.model.CartItem
-import com.mbinfoware.app.data.model.OrderCustomerInfo
+import com.mbinfoware.app.data.model.CartEntry
+import com.mbinfoware.app.data.model.DefaultCatalogSeeds
+import com.mbinfoware.app.data.model.InputValidators
+import com.mbinfoware.app.data.model.OrderLineItem
 import com.mbinfoware.app.data.model.OrderRecord
 import com.mbinfoware.app.data.model.Product
+import com.mbinfoware.app.data.model.ProductReview
+import com.mbinfoware.app.data.model.QuoteRequest
 import com.mbinfoware.app.data.model.SavedAddress
+import com.mbinfoware.app.data.model.SecurityAuditLog
 import com.mbinfoware.app.data.model.ServiceTicket
 import com.mbinfoware.app.data.model.UserProfile
-import com.mbinfoware.app.data.repository.StoreRepository
+import com.mbinfoware.app.data.repository.FirestoreStoreRepository
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
 import java.util.UUID
 
 data class StoreUiState(
+    val isLoadingProfile: Boolean = true,
     val currentPage: AppPage = AppPage.HOME,
     val pageHistory: List<AppPage> = emptyList(),
-    val products: List<Product> = emptyList(),
-    val cart: List<CartItem> = emptyList(),
-    val wishlist: Set<Int> = emptySet(),
-    val user: UserProfile? = null,
+    val products: List<Product> = DefaultCatalogSeeds.products,
+    val productsLoadedFromCloud: Boolean = false,
+    val searchResults: List<Product> = DefaultCatalogSeeds.products,
+    val isSearchingProducts: Boolean = false,
+    val activeSearchQueryLabel: String = "Live Firestore • All Active Products",
+    val userProfile: UserProfile? = null,
     val addresses: List<SavedAddress> = emptyList(),
-    val userOrders: List<OrderRecord> = emptyList(),
-    val allRecentOrders: List<OrderRecord> = emptyList(),
+    val cartItems: List<CartEntry> = emptyList(),
+    val wishlistIds: Set<String> = emptySet(),
+    val securityLogs: List<SecurityAuditLog> = emptyList(),
+    val orders: List<OrderRecord> = emptyList(),
     val serviceTickets: List<ServiceTicket> = emptyList(),
-
-    // Shop filters & search
+    val quotes: List<QuoteRequest> = emptyList(),
     val searchQuery: String = "",
-    val selectedCategory: String = "all",
-    val priceRange: String = "all",
-    val sortBy: String = "featured",
-
-    // Overlays / Modals
-    val showCartSheet: Boolean = false,
+    val selectedCategory: String = "All",
+    val selectedPriceRange: String = "All",
+    val selectedSort: String = "Featured",
     val selectedProduct: Product? = null,
+    val selectedProductReviews: List<ProductReview> = emptyList(),
+    val isLoadingReviews: Boolean = false,
     val quoteProduct: Product? = null,
-    val viewingInvoice: OrderRecord? = null,
-    val lastCompletedOrder: OrderRecord? = null,
-
-    // Tracking state
-    val trackedOrder: OrderRecord? = null,
-    val orderTrackError: String = "",
-    val trackedTicket: ServiceTicket? = null,
-    val ticketTrackError: String = "",
-
-    // Feedback / Messages
+    val isCartSheetOpen: Boolean = false,
+    val isAddressSheetOpen: Boolean = false,
+    val isAiChatOpen: Boolean = false,
+    val isLoadingAiHistory: Boolean = true,
+    val aiMessages: List<AiChatMessage> = emptyList(),
+    val aiChatState: AiChatUiState = AiChatUiState.Idle,
+    val lastFailedAiPrompt: String? = null,
+    val activeInvoiceOrder: OrderRecord? = null,
+    val activeInvoiceItems: List<OrderLineItem> = emptyList(),
+    val lastConfirmedOrder: OrderRecord? = null,
+    val lastConfirmedItems: List<OrderLineItem> = emptyList(),
     val snackbarMessage: String? = null,
-    val quoteSuccessId: String? = null,
-    val authError: String? = null,
-    val authSuccess: String? = null,
-    val lastRaisedTicketNumber: String? = null,
-    val contactSubmitted: Boolean = false
+    val errorBanner: String? = null,
+    val isBusy: Boolean = false
 ) {
-    val cartItemCount: Int get() = cart.size
-    val cartTotalUnits: Int get() = cart.sumOf { it.quantity }
-    val cartSubtotal: Double get() = cart.sumOf { it.product.price * it.quantity }
-    val cartShipping: Double get() = if (cartSubtotal > 0.0 && cartSubtotal <= 10000.0) 99.0 else 0.0
-    val cartTotal: Double get() = cartSubtotal + cartShipping
+    val orderTotals get() = InputValidators.calculateOrderTotals(cartItems)
+    val cartCount: Int get() = orderTotals.itemsCount.toInt()
+    val cartSubtotal: Long get() = orderTotals.subtotal
+    val cartMrpTotal: Long get() = cartItems.sumOf { maxOf(it.mrp, it.price) * it.quantity }
+    val cartSavings: Long get() = (cartMrpTotal - cartSubtotal).coerceAtLeast(0L)
+    val cartGst: Long get() = orderTotals.gst
+    val cartShipping: Long get() = orderTotals.shipping
+    val cartGrandTotal: Long get() = orderTotals.total
+    val primaryAddress: SavedAddress? get() = addresses.firstOrNull { it.defaultAddress } ?: addresses.firstOrNull()
 
-    val filteredProducts: List<Product>
-        get() {
-            var list = products
-            if (searchQuery.isNotBlank()) {
-                val q = searchQuery.trim().lowercase()
-                list = list.filter { p ->
-                    p.name.lowercase().contains(q) ||
-                        p.category.lowercase().contains(q) ||
-                        p.brand.lowercase().contains(q) ||
-                        p.specs.any { it.lowercase().contains(q) }
-                }
-            }
-            if (selectedCategory != "all") {
-                list = list.filter { it.category == selectedCategory }
-            }
-            list = when (priceRange) {
-                "under-5000" -> list.filter { it.price < 5000.0 }
-                "5000-15000" -> list.filter { it.price >= 5000.0 && it.price < 15000.0 }
-                "15000-30000" -> list.filter { it.price >= 15000.0 && it.price < 30000.0 }
-                "above-30000" -> list.filter { it.price >= 30000.0 }
-                else -> list
-            }
-            return when (sortBy) {
-                "price-low" -> list.sortedBy { it.price }
-                "price-high" -> list.sortedByDescending { it.price }
-                "rating" -> list.sortedByDescending { it.rating }
-                else -> list.sortedByDescending { it.featured }
-            }
-        }
+    fun cartQuantityFor(productId: String): Long =
+        cartItems.firstOrNull { it.productId == productId }?.quantity ?: 0L
 }
 
-class StoreViewModel(application: Application) : AndroidViewModel(application) {
-    private val repository = StoreRepository(application)
+class StoreViewModel(
+    private val repository: FirestoreStoreRepository,
+    private val currentUserId: String,
+    private val aiAssistant: StoreAiAssistant = StoreAiAssistant()
+) : ViewModel() {
 
     private val _uiState = MutableStateFlow(StoreUiState())
     val uiState: StateFlow<StoreUiState> = _uiState.asStateFlow()
+    private var activeAiJob: Job? = null
+    private var persistedAiMessages: List<AiChatMessage> = emptyList()
+    private var optimisticAiMessages: List<AiChatMessage> = emptyList()
+    private var streamingAiMessage: AiChatMessage? = null
+    private var lastFailedAiUserMsgId: String? = null
+    private var lastAiSequenceOrder: Long = 0L
 
     init {
-        hydrateInitialState()
+        bootstrapSessionAndStreams()
     }
 
-    private fun hydrateInitialState() {
+    fun retryProfileSync() {
+        val firebaseUser = Firebase.auth.currentUser
+        if (firebaseUser == null || firebaseUser.uid != currentUserId) {
+            _uiState.update { it.copy(isLoadingProfile = false, errorBanner = "Please sign in again to continue.") }
+            return
+        }
         viewModelScope.launch {
-            val products = repository.loadProducts()
-            val cart = repository.loadCart(products)
-            val wishlist = repository.loadWishlist()
-            val user = repository.loadActiveUser()
-            val addresses = if (user != null) repository.loadAddresses(user.id) else emptyList()
-            val userOrders = if (user != null) repository.loadUserOrders(user.id) else emptyList()
-            val allRecentOrders = repository.loadAllRecentOrders()
-            val tickets = repository.loadServiceTickets(user?.id)
-
-            _uiState.update {
-                it.copy(
-                    products = products,
-                    cart = cart,
-                    wishlist = wishlist,
-                    user = user,
-                    addresses = addresses,
-                    userOrders = userOrders,
-                    allRecentOrders = allRecentOrders,
-                    serviceTickets = tickets
-                )
-            }
+            _uiState.update { it.copy(isLoadingProfile = true, errorBanner = null) }
+            repository.ensureUserProfile(firebaseUser)
+                .onSuccess { ensured ->
+                    _uiState.update { it.copy(userProfile = it.userProfile ?: ensured, isLoadingProfile = false) }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            isLoadingProfile = false,
+                            errorBanner = err.localizedMessage ?: "Failed to sync user profile"
+                        )
+                    }
+                }
         }
     }
 
-    fun navigateTo(page: AppPage) {
-        val current = _uiState.value.currentPage
-        if (current == page) return
+    private fun bootstrapSessionAndStreams() {
+        retryProfileSync()
+        viewModelScope.launch { repository.seedCatalogIfBootstrapAdmin() }
+        observeSelectedProductReviews()
+
+        // 1. Live User Profile stream (only clear loading once non-null profile arrives so onboarding is never skipped)
+        viewModelScope.launch {
+            repository.observeUserProfile(currentUserId)
+                .catch { handleStreamError("profile", it) }
+                .collect { profile ->
+                    if (profile != null) {
+                        _uiState.update { it.copy(userProfile = profile, isLoadingProfile = false) }
+                    }
+                }
+        }
+
+        // 2. Live Storefront Products stream (falls back to bundled catalog if cloud empty)
+        viewModelScope.launch {
+            repository.observeProducts(currentUserId)
+                .catch { handleStreamError("products", it) }
+                .collect { cloudProducts ->
+                    if (cloudProducts.isNotEmpty()) {
+                        _uiState.update { it.copy(products = cloudProducts, productsLoadedFromCloud = true) }
+                    } else {
+                        _uiState.update { it.copy(products = DefaultCatalogSeeds.products, productsLoadedFromCloud = false) }
+                    }
+                }
+        }
+
+        // 2b. Real-Time Debounced Firestore Product Search (category + nameLower prefix + searchTokens)
+        startRealtimeProductSearch()
+
+        // 3. Live Cart stream
+        viewModelScope.launch {
+            repository.observeCart(currentUserId)
+                .catch { handleStreamError("cart", it) }
+                .collect { cart -> _uiState.update { it.copy(cartItems = cart) } }
+        }
+
+        // 4. Live Addresses stream
+        viewModelScope.launch {
+            repository.observeAddresses(currentUserId)
+                .catch { handleStreamError("addresses", it) }
+                .collect { list -> _uiState.update { it.copy(addresses = list) } }
+        }
+
+        // 5. Live Wishlist stream
+        viewModelScope.launch {
+            repository.observeWishlist(currentUserId)
+                .catch { handleStreamError("wishlist", it) }
+                .collect { ids -> _uiState.update { it.copy(wishlistIds = ids) } }
+        }
+
+        // 6. Live Security Audit Logs stream
+        viewModelScope.launch {
+            repository.observeSecurityLogs(currentUserId)
+                .catch { handleStreamError("security_logs", it) }
+                .collect { logs -> _uiState.update { it.copy(securityLogs = logs) } }
+        }
+
+        // 7. Live Orders stream
+        viewModelScope.launch {
+            repository.observeOrders(currentUserId)
+                .catch { handleStreamError("orders", it) }
+                .collect { orders -> _uiState.update { it.copy(orders = orders) } }
+        }
+
+        // 8. Live Service Tickets stream
+        viewModelScope.launch {
+            repository.observeServiceTickets(currentUserId)
+                .catch { handleStreamError("service_tickets", it) }
+                .collect { tickets -> _uiState.update { it.copy(serviceTickets = tickets) } }
+        }
+
+        // 9. Live Quotes stream
+        viewModelScope.launch {
+            repository.observeQuotes(currentUserId)
+                .catch { handleStreamError("quotes", it) }
+                .collect { quotes -> _uiState.update { it.copy(quotes = quotes) } }
+        }
+
+        // 10. Live Persisted Gemini AI Chat History stream (restores prior conversations across sessions)
+        viewModelScope.launch {
+            repository.observeAiChatMessages(currentUserId)
+                .catch { err ->
+                    _uiState.update { it.copy(isLoadingAiHistory = false) }
+                    handleStreamError("ai_chat_messages", err)
+                }
+                .collect { records ->
+                    val mapped = records.map { rec ->
+                        AiChatMessage(
+                            id = rec.id,
+                            isUser = rec.sender == "USER",
+                            text = rec.text,
+                            isStreaming = false,
+                            matchedProductIds = rec.matchedProductIds,
+                            sequenceOrder = rec.sequenceOrder,
+                            createdAt = rec.createdAt
+                        )
+                    }
+                    persistedAiMessages = mapped
+                    val maxSeq = mapped.maxOfOrNull { it.sequenceOrder } ?: 0L
+                    if (maxSeq > lastAiSequenceOrder) {
+                        lastAiSequenceOrder = maxSeq
+                    }
+                    val persistedIds = mapped.map { it.id }.toSet()
+                    optimisticAiMessages = optimisticAiMessages.filterNot { it.id in persistedIds }
+                    if (streamingAiMessage?.id in persistedIds && streamingAiMessage?.isStreaming == false) {
+                        streamingAiMessage = null
+                    }
+                    publishMergedAiMessages(isHistoryLoaded = true)
+                }
+        }
+    }
+
+    private fun publishMergedAiMessages(
+        isHistoryLoaded: Boolean = !_uiState.value.isLoadingAiHistory,
+        chatStateOverride: AiChatUiState? = null,
+        lastFailedPromptOverride: Pair<Boolean, String?>? = null
+    ) {
+        val persistedIds = persistedAiMessages.map { it.id }.toSet()
+        val combined = buildList {
+            addAll(persistedAiMessages)
+            optimisticAiMessages.forEach { opt ->
+                if (opt.id !in persistedIds) add(opt)
+            }
+            streamingAiMessage?.let { live ->
+                if (live.id !in persistedIds) {
+                    add(live)
+                }
+            }
+        }
+        _uiState.update { st ->
+            st.copy(
+                isLoadingAiHistory = !isHistoryLoaded,
+                aiMessages = combined,
+                aiChatState = chatStateOverride ?: st.aiChatState,
+                lastFailedAiPrompt = if (lastFailedPromptOverride != null) {
+                    lastFailedPromptOverride.second
+                } else {
+                    st.lastFailedAiPrompt
+                }
+            )
+        }
+    }
+
+    private fun nextAiSequenceOrder(): Long {
+        val next = maxOf(System.currentTimeMillis(), lastAiSequenceOrder + 1L)
+        lastAiSequenceOrder = next
+        return next
+    }
+
+    @OptIn(FlowPreview::class, ExperimentalCoroutinesApi::class)
+    private fun startRealtimeProductSearch() {
+        viewModelScope.launch {
+            val debouncedQueryFlow = _uiState
+                .map { it.searchQuery }
+                .distinctUntilChanged()
+                .debounce(220L)
+            val categoryFlow = _uiState
+                .map { it.selectedCategory }
+                .distinctUntilChanged()
+
+            combine(debouncedQueryFlow, categoryFlow) { query, category -> query to category }
+                .distinctUntilChanged()
+                .onEach {
+                    _uiState.update { it.copy(isSearchingProducts = true) }
+                }
+                .flatMapLatest { (query, category) ->
+                    repository.searchProductsRealtime(
+                        uid = currentUserId,
+                        category = category,
+                        rawQuery = query
+                    )
+                }
+                .catch { err ->
+                    _uiState.update { it.copy(isSearchingProducts = false) }
+                    handleStreamError("product_search", err)
+                }
+                .collect { snapshot ->
+                    val currentState = _uiState.value
+                    val cat = snapshot.appliedCategory
+                    val q = snapshot.appliedQuery
+                    val resolvedProducts = when {
+                        snapshot.products.isNotEmpty() -> snapshot.products
+                        !currentState.productsLoadedFromCloud -> {
+                            DefaultCatalogSeeds.products.filter { product ->
+                                (cat == "All" || product.category.equals(cat, ignoreCase = true)) &&
+                                    product.matchesSearchQuery(q)
+                            }
+                        }
+                        q.isNotBlank() && currentState.products.any { it.nameLower.isBlank() } -> {
+                            // Graceful bridge if cloud docs predate search-field backfill
+                            currentState.products.filter { product ->
+                                (cat == "All" || product.category.equals(cat, ignoreCase = true)) &&
+                                    product.matchesSearchQuery(q)
+                            }
+                        }
+                        else -> emptyList()
+                    }
+                    _uiState.update {
+                        it.copy(
+                            searchResults = resolvedProducts,
+                            isSearchingProducts = false,
+                            activeSearchQueryLabel = snapshot.queryLabel
+                        )
+                    }
+                }
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private fun observeSelectedProductReviews() {
+        viewModelScope.launch {
+            _uiState
+                .map { it.selectedProduct?.id }
+                .distinctUntilChanged()
+                .flatMapLatest { productId ->
+                    if (productId.isNullOrBlank()) {
+                        _uiState.update { it.copy(selectedProductReviews = emptyList(), isLoadingReviews = false) }
+                        flowOf(emptyList())
+                    } else {
+                        _uiState.update { it.copy(isLoadingReviews = true) }
+                        repository.observeProductReviews(currentUserId, productId)
+                            .catch { err ->
+                                _uiState.update { it.copy(isLoadingReviews = false) }
+                                handleStreamError("product_reviews", err)
+                                emit(emptyList())
+                            }
+                    }
+                }
+                .collect { reviews ->
+                    _uiState.update { it.copy(selectedProductReviews = reviews, isLoadingReviews = false) }
+                }
+        }
+    }
+
+    private fun handleStreamError(streamName: String, error: Throwable) {
+        val firestoreError = generateSequence(error) { it.cause }
+            .filterIsInstance<FirebaseFirestoreException>()
+            .firstOrNull()
+        if (firestoreError == null && error is CancellationException) throw error
+        val root = firestoreError ?: error
+        Log.w("StoreVM", "Stream '$streamName' error", root)
         _uiState.update {
             it.copy(
+                isLoadingProfile = false,
+                errorBanner = root.localizedMessage ?: "Sync paused for $streamName"
+            )
+        }
+    }
+
+    // --- NAVIGATION ---
+
+    fun navigateTo(page: AppPage, category: String? = null) {
+        _uiState.update { state ->
+            val newHistory = if (state.currentPage != page) {
+                (state.pageHistory + state.currentPage).takeLast(12)
+            } else {
+                state.pageHistory
+            }
+            state.copy(
                 currentPage = page,
-                pageHistory = (it.pageHistory + current).takeLast(12),
-                authError = null,
-                authSuccess = null
+                pageHistory = newHistory,
+                selectedCategory = category ?: state.selectedCategory,
+                isCartSheetOpen = false
             )
         }
     }
 
     fun navigateBack(): Boolean {
-        val history = _uiState.value.pageHistory
-        return if (history.isNotEmpty()) {
-            val previous = history.last()
-            _uiState.update {
-                it.copy(
-                    currentPage = previous,
-                    pageHistory = history.dropLast(1)
-                )
-            }
-            true
-        } else if (_uiState.value.currentPage != AppPage.HOME) {
+        val state = _uiState.value
+        if (state.isAiChatOpen) {
+            setAiChatOpen(false)
+            return true
+        }
+        if (state.isCartSheetOpen) {
+            setCartSheetOpen(false)
+            return true
+        }
+        if (state.isAddressSheetOpen) {
+            setAddressSheetOpen(false)
+            return true
+        }
+        if (state.activeInvoiceOrder != null) {
+            closeInvoice()
+            return true
+        }
+        if (state.quoteProduct != null) {
+            closeQuoteDialog()
+            return true
+        }
+        if (state.selectedProduct != null) {
+            closeProductDetail()
+            return true
+        }
+        if (state.pageHistory.isNotEmpty()) {
+            val prev = state.pageHistory.last()
+            _uiState.update { it.copy(currentPage = prev, pageHistory = it.pageHistory.dropLast(1)) }
+            return true
+        }
+        if (state.currentPage != AppPage.HOME) {
             _uiState.update { it.copy(currentPage = AppPage.HOME) }
-            true
-        } else {
-            false
+            return true
+        }
+        return false
+    }
+
+    // --- SEARCH & FILTERS ---
+
+    fun updateSearchQuery(query: String) = _uiState.update { it.copy(searchQuery = query) }
+    fun selectCategory(category: String) = _uiState.update { it.copy(selectedCategory = category) }
+    fun selectPriceRange(range: String) = _uiState.update { it.copy(selectedPriceRange = range) }
+    fun selectSort(sort: String) = _uiState.update { it.copy(selectedSort = sort) }
+    fun resetFilters() = _uiState.update {
+        it.copy(searchQuery = "", selectedCategory = "All", selectedPriceRange = "All", selectedSort = "Featured")
+    }
+
+    fun openProductDetail(product: Product) = _uiState.update { it.copy(selectedProduct = product) }
+    fun closeProductDetail() = _uiState.update { it.copy(selectedProduct = null) }
+    fun openQuoteDialog(product: Product) = _uiState.update { it.copy(quoteProduct = product, selectedProduct = null) }
+    fun closeQuoteDialog() = _uiState.update { it.copy(quoteProduct = null) }
+    fun setCartSheetOpen(open: Boolean) = _uiState.update { it.copy(isCartSheetOpen = open) }
+    fun setAddressSheetOpen(open: Boolean) = _uiState.update { it.copy(isAddressSheetOpen = open) }
+    fun setAiChatOpen(open: Boolean) = _uiState.update { it.copy(isAiChatOpen = open) }
+    fun clearSnackbar() = _uiState.update { it.copy(snackbarMessage = null) }
+    fun clearErrorBanner() = _uiState.update { it.copy(errorBanner = null) }
+    fun showToast(message: String) = _uiState.update { it.copy(snackbarMessage = message) }
+
+    // --- GEMINI AI STORE ASSISTANT (FIREBASE AI LOGIC + LIVE FIRESTORE CONTEXT + PERSISTENT HISTORY) ---
+
+    fun sendAiMessage(rawPrompt: String) {
+        val prompt = rawPrompt.trim()
+        if (prompt.isEmpty()) return
+        if (_uiState.value.aiChatState is AiChatUiState.Loading || _uiState.value.aiChatState is AiChatUiState.Streaming) {
+            return
+        }
+
+        val priorHistory = _uiState.value.aiMessages
+        val userSeq = nextAiSequenceOrder()
+        val userMsgId = "u_${UUID.randomUUID().toString().replace("-", "").take(12)}"
+        val assistantMsgId = "a_${UUID.randomUUID().toString().replace("-", "").take(12)}"
+        val userMsg = AiChatMessage(
+            id = userMsgId,
+            isUser = true,
+            text = prompt,
+            sequenceOrder = userSeq
+        )
+
+        lastFailedAiUserMsgId = null
+        optimisticAiMessages = optimisticAiMessages + userMsg
+        streamingAiMessage = null
+        publishMergedAiMessages(
+            chatStateOverride = AiChatUiState.Loading,
+            lastFailedPromptOverride = true to null
+        )
+
+        activeAiJob?.cancel()
+        activeAiJob = viewModelScope.launch {
+            // Persist user's prompt to Cloud Firestore immediately so it survives restarts
+            repository.saveAiChatMessage(
+                uid = currentUserId,
+                messageId = userMsgId,
+                sender = "USER",
+                text = prompt,
+                matchedProductIds = emptyList(),
+                sequenceOrder = userSeq
+            ).onFailure { err ->
+                Log.w("StoreAiChat", "Could not persist user chat message: ${err.localizedMessage}")
+            }
+
+            val accumulated = StringBuilder()
+            try {
+                withTimeout(60_000L) {
+                    aiAssistant.streamReply(
+                        userQuestion = prompt,
+                        history = priorHistory,
+                        state = _uiState.value
+                    ).collect { chunk ->
+                        if (chunk.isNotEmpty()) {
+                            accumulated.append(chunk)
+                            val partial = accumulated.toString()
+                            streamingAiMessage = AiChatMessage(
+                                id = assistantMsgId,
+                                isUser = false,
+                                text = partial,
+                                isStreaming = true,
+                                sequenceOrder = userSeq + 1L
+                            )
+                            publishMergedAiMessages(
+                                chatStateOverride = AiChatUiState.Streaming(partial)
+                            )
+                        }
+                    }
+                }
+
+                val finalReply = accumulated.toString().trim()
+                if (finalReply.isNotEmpty()) {
+                    val matchedIds = aiAssistant.extractMentionedProductIds(finalReply, _uiState.value.products)
+                    val assistantSeq = nextAiSequenceOrder()
+                    val finalizedAssistantMsg = AiChatMessage(
+                        id = assistantMsgId,
+                        isUser = false,
+                        text = finalReply,
+                        isStreaming = false,
+                        matchedProductIds = matchedIds,
+                        sequenceOrder = assistantSeq
+                    )
+                    streamingAiMessage = null
+                    optimisticAiMessages = optimisticAiMessages + finalizedAssistantMsg
+                    publishMergedAiMessages(
+                        chatStateOverride = AiChatUiState.Idle,
+                        lastFailedPromptOverride = true to null
+                    )
+
+                    repository.saveAiChatMessage(
+                        uid = currentUserId,
+                        messageId = assistantMsgId,
+                        sender = "ASSISTANT",
+                        text = finalReply,
+                        matchedProductIds = matchedIds,
+                        sequenceOrder = assistantSeq
+                    ).onFailure { err ->
+                        Log.w("StoreAiChat", "Could not persist assistant reply: ${err.localizedMessage}")
+                    }
+                } else {
+                    streamingAiMessage = null
+                    lastFailedAiUserMsgId = userMsgId
+                    publishMergedAiMessages(
+                        chatStateOverride = AiChatUiState.Error("The assistant returned an empty response. Please try again."),
+                        lastFailedPromptOverride = true to prompt
+                    )
+                }
+            } catch (e: TimeoutCancellationException) {
+                Log.e("StoreAiChat", "Gemini chat generation timed out", e)
+                streamingAiMessage = streamingAiMessage?.takeIf { it.text.isNotBlank() }?.copy(isStreaming = false)
+                lastFailedAiUserMsgId = userMsgId
+                publishMergedAiMessages(
+                    chatStateOverride = AiChatUiState.Error("Response timed out after 60 seconds. Please check your connection and try again."),
+                    lastFailedPromptOverride = true to prompt
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e("StoreAiChat", "Firebase AI chat generation failed", e)
+                streamingAiMessage = streamingAiMessage?.takeIf { it.text.isNotBlank() }?.copy(isStreaming = false)
+                lastFailedAiUserMsgId = userMsgId
+                publishMergedAiMessages(
+                    chatStateOverride = AiChatUiState.Error(e.localizedMessage ?: "Could not reach Gemini assistant right now."),
+                    lastFailedPromptOverride = true to prompt
+                )
+            }
         }
     }
 
-    fun openCategory(category: String) {
-        _uiState.update {
-            it.copy(
-                selectedCategory = category,
-                currentPage = AppPage.SHOP,
-                pageHistory = (it.pageHistory + it.currentPage).takeLast(12)
+    fun retryLastAiMessage() {
+        val retryPrompt = _uiState.value.lastFailedAiPrompt ?: return
+        val failedMsgId = lastFailedAiUserMsgId
+        lastFailedAiUserMsgId = null
+        streamingAiMessage = null
+        if (failedMsgId != null) {
+            optimisticAiMessages = optimisticAiMessages.filterNot { it.id == failedMsgId }
+            persistedAiMessages = persistedAiMessages.filterNot { it.id == failedMsgId }
+            viewModelScope.launch {
+                repository.deleteAiChatMessage(currentUserId, failedMsgId)
+            }
+        }
+        publishMergedAiMessages(
+            chatStateOverride = AiChatUiState.Idle,
+            lastFailedPromptOverride = true to null
+        )
+        sendAiMessage(retryPrompt)
+    }
+
+    fun clearAiChat() {
+        activeAiJob?.cancel()
+        lastFailedAiUserMsgId = null
+        persistedAiMessages = emptyList()
+        optimisticAiMessages = emptyList()
+        streamingAiMessage = null
+        publishMergedAiMessages(
+            chatStateOverride = AiChatUiState.Idle,
+            lastFailedPromptOverride = true to null
+        )
+        viewModelScope.launch {
+            repository.clearAiChatMessages(currentUserId)
+                .onSuccess { showToast("Chat history cleared") }
+                .onFailure { showToast(it.localizedMessage ?: "Could not clear cloud chat history") }
+        }
+    }
+
+    // --- CART & WISHLIST ---
+
+    fun incrementCart(product: Product) {
+        if (product.stock <= 0L) {
+            showToast("${product.name} is currently out of stock")
+            return
+        }
+        val currentQty = _uiState.value.cartQuantityFor(product.id)
+        val maxAllowed = minOf(InputValidators.MAX_ITEM_QUANTITY, product.stock)
+        if (currentQty >= maxAllowed) {
+            showToast("Maximum available quantity ($maxAllowed) reached for ${product.name}")
+            return
+        }
+        val exists = currentQty > 0L
+        viewModelScope.launch {
+            repository.setCartQuantity(currentUserId, product, currentQty + 1L, exists)
+                .onSuccess {
+                    if (!exists) showToast("Added ${product.name} to cart")
+                }
+                .onFailure { showToast(it.localizedMessage ?: "Failed to update cart") }
+        }
+    }
+
+    fun decrementCart(productId: String) {
+        val existing = _uiState.value.cartItems.firstOrNull { it.productId == productId } ?: return
+        val product = _uiState.value.products.firstOrNull { it.id == productId }
+            ?: Product(
+                id = existing.productId,
+                name = existing.productName,
+                category = existing.category,
+                price = existing.price,
+                mrp = existing.mrp,
+                stock = InputValidators.MAX_ITEM_QUANTITY,
+                imageKey = existing.imageKey
             )
-        }
-    }
-
-    fun updateSearchQuery(query: String) {
-        _uiState.update { it.copy(searchQuery = query) }
-    }
-
-    fun setCategoryFilter(category: String) {
-        _uiState.update { it.copy(selectedCategory = category) }
-    }
-
-    fun setPriceRangeFilter(range: String) {
-        _uiState.update { it.copy(priceRange = range) }
-    }
-
-    fun setSortBy(sort: String) {
-        _uiState.update { it.copy(sortBy = sort) }
-    }
-
-    fun resetShopFilters() {
-        _uiState.update {
-            it.copy(selectedCategory = "all", priceRange = "all", sortBy = "featured", searchQuery = "")
-        }
-    }
-
-    // Cart & Wishlist
-    fun setCartSheetOpen(open: Boolean) {
-        _uiState.update { it.copy(showCartSheet = open) }
-    }
-
-    fun addToCart(product: Product) {
-        if (!product.inStock) {
-            openQuoteModal(product)
-            return
-        }
         viewModelScope.launch {
-            val existing = _uiState.value.cart.find { it.product.id == product.id }
-            val newQty = (existing?.quantity ?: 0) + 1
-            repository.updateCartQuantity(product.id, newQty)
-            val updatedCart = repository.loadCart(_uiState.value.products)
-            _uiState.update {
-                it.copy(
-                    cart = updatedCart,
-                    snackbarMessage = "${product.name} added to cart"
-                )
-            }
+            repository.setCartQuantity(currentUserId, product, existing.quantity - 1L, true)
+                .onFailure { showToast(it.localizedMessage ?: "Failed to update cart") }
         }
     }
 
-    fun updateCartQuantity(productId: Int, quantity: Int) {
+    fun removeFromCart(productId: String) {
+        val existing = _uiState.value.cartItems.firstOrNull { it.productId == productId } ?: return
+        val product = Product(id = existing.productId, name = existing.productName, price = existing.price, mrp = existing.mrp)
         viewModelScope.launch {
-            repository.updateCartQuantity(productId, quantity)
-            val updatedCart = repository.loadCart(_uiState.value.products)
-            _uiState.update { it.copy(cart = updatedCart) }
+            repository.setCartQuantity(currentUserId, product, 0L, true)
+                .onFailure { showToast(it.localizedMessage ?: "Failed to remove item") }
         }
     }
 
-    fun removeFromCart(productId: Int) {
-        updateCartQuantity(productId, 0)
-    }
-
-    fun toggleWishlist(productId: Int) {
+    fun toggleWishlist(productId: String) {
+        val currentlySaved = productId in _uiState.value.wishlistIds
         viewModelScope.launch {
-            val wasInWishlist = _uiState.value.wishlist.contains(productId)
-            val updated = repository.toggleWishlist(productId)
-            _uiState.update {
-                it.copy(
-                    wishlist = updated,
-                    snackbarMessage = if (wasInWishlist) "Removed from wishlist" else "Saved to wishlist"
-                )
-            }
-        }
-    }
-
-    // Modals
-    fun viewProductDetails(product: Product?) {
-        _uiState.update { it.copy(selectedProduct = product) }
-    }
-
-    fun openQuoteModal(product: Product?) {
-        _uiState.update { it.copy(quoteProduct = product, quoteSuccessId = null) }
-    }
-
-    fun viewInvoice(order: OrderRecord?) {
-        _uiState.update { it.copy(viewingInvoice = order) }
-    }
-
-    fun submitQuote(
-        product: Product,
-        customerName: String,
-        mobileNumber: String,
-        email: String,
-        quantity: Int,
-        notes: String
-    ) {
-        viewModelScope.launch {
-            val quote = repository.submitQuote(product, customerName, mobileNumber, email, quantity, notes)
-            _uiState.update {
-                it.copy(
-                    quoteSuccessId = quote.id,
-                    snackbarMessage = "Quote request ${quote.id} submitted!"
-                )
-            }
-        }
-    }
-
-    // Checkout & Orders
-    fun proceedToCheckout() {
-        _uiState.update { it.copy(showCartSheet = false) }
-        if (_uiState.value.user == null) {
-            navigateTo(AppPage.LOGIN)
-            _uiState.update { it.copy(snackbarMessage = "Please sign in to proceed to checkout") }
-        } else {
-            navigateTo(AppPage.CHECKOUT)
-        }
-    }
-
-    fun placeOrder(customer: OrderCustomerInfo, paymentMethod: String) {
-        val currentUser = _uiState.value.user ?: return
-        val currentCart = _uiState.value.cart
-        if (currentCart.isEmpty()) return
-
-        viewModelScope.launch {
-            val order = repository.placeOrder(currentUser.id, currentCart, customer, paymentMethod)
-            val userOrders = repository.loadUserOrders(currentUser.id)
-            val allOrders = repository.loadAllRecentOrders()
-            _uiState.update {
-                it.copy(
-                    cart = emptyList(),
-                    userOrders = userOrders,
-                    allRecentOrders = allOrders,
-                    lastCompletedOrder = order,
-                    currentPage = AppPage.ORDER_CONFIRMATION,
-                    snackbarMessage = "Order ${order.orderNumber} confirmed!"
-                )
-            }
-        }
-    }
-
-    fun trackOrder(orderNumber: String) {
-        val cleaned = orderNumber.trim().uppercase().replace(" ", "")
-        if (cleaned.isBlank()) {
-            _uiState.update { it.copy(trackedOrder = null, orderTrackError = "Please enter your order number.") }
-            return
-        }
-        viewModelScope.launch {
-            val order = repository.trackOrder(cleaned)
-            if (order != null) {
-                _uiState.update { it.copy(trackedOrder = order, orderTrackError = "") }
-            } else {
-                _uiState.update {
-                    it.copy(
-                        trackedOrder = null,
-                        orderTrackError = "No order found with that order number. Try ORD-BA4D0059 or an order you placed."
-                    )
+            repository.toggleWishlist(currentUserId, productId, currentlySaved)
+                .onSuccess {
+                    showToast(if (currentlySaved) "Removed from wishlist" else "Saved to wishlist")
                 }
-            }
+                .onFailure { showToast(it.localizedMessage ?: "Failed to update wishlist") }
         }
     }
 
-    // Service Tickets
-    fun raiseServiceTicket(
-        manufacturerName: String,
-        printerModel: String,
-        customerName: String,
-        mobileNumber: String,
-        email: String,
-        warrantyStatus: String,
-        priority: String,
-        issueDetails: String
-    ) {
+    // --- PROFILE & SECURITY ---
+
+    fun completeOnboardingAndProfile(name: String, phone: String, street: String, city: String, pincode: String) {
+        if (_uiState.value.isBusy) return
         viewModelScope.launch {
-            val userId = _uiState.value.user?.id
-            val ticket = repository.submitServiceTicket(
-                userId = userId,
-                manufacturerName = manufacturerName,
-                printerModel = printerModel,
-                customerName = customerName,
-                mobileNumber = mobileNumber,
-                email = email,
-                warrantyStatus = warrantyStatus,
-                priority = priority,
-                issueDetails = issueDetails
-            )
-            val tickets = repository.loadServiceTickets(userId)
-            _uiState.update {
-                it.copy(
-                    serviceTickets = tickets,
-                    lastRaisedTicketNumber = ticket.ticketNumber,
-                    snackbarMessage = "Service ticket ${ticket.ticketNumber} raised!"
+            _uiState.update { it.copy(isBusy = true) }
+            repository.updateProfile(currentUserId, name, phone, onboardingCompleted = true)
+                .onSuccess {
+                    if (street.trim().length >= 3 && InputValidators.isValidPhone(phone)) {
+                        repository.addAddress(
+                            uid = currentUserId,
+                            label = "Home",
+                            recipientName = name,
+                            phone = phone,
+                            street = street,
+                            city = city.ifBlank { "Surendranagar" },
+                            pincode = pincode.ifBlank { "363002" },
+                            setAsDefault = true,
+                            existingAddresses = _uiState.value.addresses
+                        )
+                    }
+                    showToast("Welcome to M B Infoware! Account verified.")
+                }
+                .onFailure { showToast(it.localizedMessage ?: "Could not save profile") }
+            _uiState.update { it.copy(isBusy = false) }
+        }
+    }
+
+    fun saveProfile(name: String, phone: String) {
+        if (_uiState.value.isBusy) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true) }
+            repository.updateProfile(currentUserId, name, phone, onboardingCompleted = true)
+                .onSuccess { showToast("Profile updated in cloud") }
+                .onFailure { showToast(it.localizedMessage ?: "Failed to update profile") }
+            _uiState.update { it.copy(isBusy = false) }
+        }
+    }
+
+    fun toggleScreenShield(enabled: Boolean) {
+        val current = _uiState.value.userProfile ?: return
+        viewModelScope.launch {
+            repository.updateSecuritySettings(
+                uid = currentUserId,
+                faceEnrolled = false,
+                faceLoginRequired = false,
+                faceSignatureHash = "",
+                screenShieldEnabled = enabled,
+                lastLoginMethod = "GOOGLE",
+                onboardingCompleted = current.onboardingCompleted
+            ).onSuccess {
+                repository.appendSecurityLog(
+                    currentUserId,
+                    "SHIELD_TOGGLED",
+                    "INFO",
+                    if (enabled) "Enabled FLAG_SECURE screenshot protection" else "Disabled screenshot protection"
                 )
             }
         }
     }
 
-    fun trackServiceTicket(ticketNumber: String) {
-        val cleaned = ticketNumber.trim().uppercase().replace(" ", "")
-        if (cleaned.isBlank()) {
-            _uiState.update { it.copy(trackedTicket = null, ticketTrackError = "Enter your service ticket number.") }
-            return
-        }
-        viewModelScope.launch {
-            val found = repository.trackServiceTicket(cleaned)
-            if (found != null) {
-                _uiState.update { it.copy(trackedTicket = found, ticketTrackError = "") }
-            } else {
-                _uiState.update {
-                    it.copy(
-                        trackedTicket = null,
-                        ticketTrackError = "No ticket found with that number. Try TKT-0485DCE3 or a newly raised ticket."
-                    )
-                }
-            }
-        }
-    }
+    // --- ADDRESSES ---
 
-    // Auth & Profile
-    fun register(name: String, email: String, password: String) {
-        viewModelScope.launch {
-            val result = repository.register(name, email, password)
-            result.onSuccess { user ->
-                refreshUserData(user)
-                _uiState.update {
-                    it.copy(
-                        authError = null,
-                        authSuccess = "Account created! Welcome, ${user.name}.",
-                        currentPage = if (it.cart.isNotEmpty()) AppPage.CHECKOUT else AppPage.ACCOUNT
-                    )
-                }
-            }.onFailure { err ->
-                _uiState.update { it.copy(authError = err.message ?: "Unable to create account.") }
-            }
-        }
-    }
-
-    fun login(email: String, password: String) {
-        viewModelScope.launch {
-            val result = repository.login(email, password)
-            result.onSuccess { user ->
-                refreshUserData(user)
-                _uiState.update {
-                    it.copy(
-                        authError = null,
-                        authSuccess = "Welcome back, ${user.name}!",
-                        currentPage = if (it.cart.isNotEmpty()) AppPage.CHECKOUT else AppPage.ACCOUNT
-                    )
-                }
-            }.onFailure { err ->
-                _uiState.update { it.copy(authError = err.message ?: "Invalid email or password.") }
-            }
-        }
-    }
-
-    fun loginWithFaceQuickDemo() {
-        viewModelScope.launch {
-            val user = repository.loginWithFaceDemo()
-            refreshUserData(user)
-            _uiState.update {
-                it.copy(
-                    authError = null,
-                    authSuccess = "Signed in as ${user.name}",
-                    currentPage = if (it.cart.isNotEmpty()) AppPage.CHECKOUT else AppPage.ACCOUNT,
-                    snackbarMessage = "Signed in as ${user.name}"
-                )
-            }
-        }
-    }
-
-    fun logout() {
-        viewModelScope.launch {
-            repository.logout()
-            val allTickets = repository.loadServiceTickets(null)
-            _uiState.update {
-                it.copy(
-                    user = null,
-                    addresses = emptyList(),
-                    userOrders = emptyList(),
-                    serviceTickets = allTickets,
-                    currentPage = AppPage.HOME,
-                    snackbarMessage = "Signed out successfully"
-                )
-            }
-        }
-    }
-
-    fun updateProfile(name: String, phone: String) {
-        val user = _uiState.value.user ?: return
-        viewModelScope.launch {
-            val updated = repository.updateProfile(user.id, name, phone)
-            if (updated != null) {
-                _uiState.update { it.copy(user = updated, snackbarMessage = "Profile updated successfully!") }
-            }
-        }
-    }
-
-    fun enableFaceIdForCurrentUser() {
-        val user = _uiState.value.user ?: return
-        viewModelScope.launch {
-            val updated = repository.enableFaceId(user.id)
-            if (updated != null) {
-                _uiState.update { it.copy(user = updated, snackbarMessage = "Quick Biometric Sign-In enabled") }
-            }
-        }
-    }
-
-    fun saveAddress(
-        id: String?,
+    fun addAddress(
         label: String,
-        firstName: String,
-        lastName: String,
+        recipient: String,
         phone: String,
         street: String,
         city: String,
-        state: String,
-        pincode: String
+        pincode: String,
+        setAsDefault: Boolean = true
     ) {
-        val user = _uiState.value.user ?: return
+        if (_uiState.value.isBusy) return
         viewModelScope.launch {
-            val address = SavedAddress(
-                id = id ?: UUID.randomUUID().toString(),
-                userId = user.id,
+            _uiState.update { it.copy(isBusy = true) }
+            repository.addAddress(
+                uid = currentUserId,
                 label = label,
-                firstName = firstName.trim(),
-                lastName = lastName.trim(),
-                phone = phone.trim(),
-                street = street.trim(),
-                city = city.trim(),
-                state = state.trim(),
-                pincode = pincode.trim(),
-                isDefault = false
-            )
-            val updated = repository.saveAddress(address)
-            _uiState.update {
-                it.copy(
-                    addresses = updated,
-                    snackbarMessage = if (id == null) "Address added!" else "Address updated!"
-                )
-            }
+                recipientName = recipient,
+                phone = phone,
+                street = street,
+                city = city,
+                pincode = pincode,
+                setAsDefault = setAsDefault,
+                existingAddresses = _uiState.value.addresses
+            ).onSuccess { showToast("Delivery address saved") }
+                .onFailure { showToast(it.localizedMessage ?: "Failed to save address") }
+            _uiState.update { it.copy(isBusy = false) }
         }
     }
 
-    fun setDefaultAddress(addressId: String) {
-        val user = _uiState.value.user ?: return
+    fun updateAddress(
+        addressId: String,
+        label: String,
+        recipient: String,
+        phone: String,
+        street: String,
+        city: String,
+        pincode: String,
+        setAsDefault: Boolean
+    ) {
+        if (_uiState.value.isBusy) return
         viewModelScope.launch {
-            val updated = repository.setDefaultAddress(user.id, addressId)
-            _uiState.update { it.copy(addresses = updated, snackbarMessage = "Default address updated") }
+            _uiState.update { it.copy(isBusy = true) }
+            repository.updateAddress(
+                uid = currentUserId,
+                addressId = addressId,
+                label = label,
+                recipientName = recipient,
+                phone = phone,
+                street = street,
+                city = city,
+                pincode = pincode,
+                setAsDefault = setAsDefault,
+                existingAddresses = _uiState.value.addresses
+            ).onSuccess { showToast("Delivery address updated") }
+                .onFailure { showToast(it.localizedMessage ?: "Failed to update address") }
+            _uiState.update { it.copy(isBusy = false) }
+        }
+    }
+
+    fun selectDefaultAddress(addressId: String) {
+        viewModelScope.launch {
+            repository.setDefaultAddress(currentUserId, addressId, _uiState.value.addresses)
+                .onSuccess {
+                    _uiState.update { it.copy(isAddressSheetOpen = false) }
+                    showToast("Delivery location updated")
+                }
         }
     }
 
     fun deleteAddress(addressId: String) {
-        val user = _uiState.value.user ?: return
+        if (_uiState.value.isBusy) return
         viewModelScope.launch {
-            val updated = repository.deleteAddress(user.id, addressId)
-            _uiState.update { it.copy(addresses = updated, snackbarMessage = "Address deleted") }
+            _uiState.update { it.copy(isBusy = true) }
+            repository.deleteAddress(currentUserId, addressId, _uiState.value.addresses)
+                .onSuccess { showToast("Address removed") }
+                .onFailure { showToast(it.localizedMessage ?: "Failed to remove address") }
+            _uiState.update { it.copy(isBusy = false) }
         }
     }
 
-    // Contact
-    fun submitContact(name: String, email: String, phone: String, message: String) {
+    // --- ORDERS & INVOICES ---
+
+    fun placeOrder(
+        name: String,
+        email: String,
+        phone: String,
+        address: String,
+        city: String,
+        pincode: String,
+        paymentMethod: String,
+        deliveryNote: String
+    ) {
+        if (_uiState.value.isBusy) return
+        val currentCart = _uiState.value.cartItems
+        if (currentCart.isEmpty()) {
+            showToast("Add items to your cart first")
+            return
+        }
         viewModelScope.launch {
-            repository.submitContactMessage(name, email, phone, message)
-            _uiState.update {
-                it.copy(
-                    contactSubmitted = true,
-                    snackbarMessage = "Thanks! Your message has been received."
-                )
+            _uiState.update { it.copy(isBusy = true) }
+            repository.placeOrder(
+                uid = currentUserId,
+                cartItems = currentCart,
+                customerName = name,
+                customerEmail = email,
+                customerPhone = phone,
+                customerAddress = address,
+                customerCity = city,
+                customerPincode = pincode,
+                paymentMethod = paymentMethod,
+                deliveryNote = deliveryNote
+            ).onSuccess { order ->
+                val confirmedItems = currentCart.map {
+                    OrderLineItem(
+                        userId = currentUserId,
+                        orderId = order.id,
+                        productId = it.productId,
+                        productName = it.productName,
+                        category = it.category,
+                        price = it.price,
+                        quantity = it.quantity
+                    )
+                }
+                _uiState.update {
+                    it.copy(
+                        isBusy = false,
+                        lastConfirmedOrder = order,
+                        lastConfirmedItems = confirmedItems,
+                        currentPage = AppPage.ORDER_CONFIRMATION,
+                        snackbarMessage = "Order ${order.orderNumber} confirmed!"
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isBusy = false,
+                        snackbarMessage = err.localizedMessage ?: "Order placement failed"
+                    )
+                }
             }
         }
     }
 
-    fun resetContactFlag() {
-        _uiState.update { it.copy(contactSubmitted = false) }
-    }
-
-    fun clearSnackbar() {
-        _uiState.update { it.copy(snackbarMessage = null) }
-    }
-
-    private suspend fun refreshUserData(user: UserProfile) {
-        val addresses = repository.loadAddresses(user.id)
-        val orders = repository.loadUserOrders(user.id)
-        val tickets = repository.loadServiceTickets(user.id)
-        _uiState.update {
-            it.copy(
-                user = user,
-                addresses = addresses,
-                userOrders = orders,
-                serviceTickets = tickets
-            )
+    fun openInvoice(order: OrderRecord) {
+        _uiState.update { it.copy(activeInvoiceOrder = order, activeInvoiceItems = emptyList()) }
+        viewModelScope.launch {
+            repository.fetchOrderItems(order.id, currentUserId)
+                .onSuccess { items ->
+                    _uiState.update { it.copy(activeInvoiceItems = items) }
+                }
         }
     }
+
+    fun closeInvoice() = _uiState.update { it.copy(activeInvoiceOrder = null, activeInvoiceItems = emptyList()) }
+
+    fun cancelOrder(orderId: String) {
+        if (_uiState.value.isBusy) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true) }
+            repository.cancelOrderByOwner(orderId)
+                .onSuccess { showToast("Order cancelled") }
+                .onFailure { showToast(it.localizedMessage ?: "Cannot cancel order in current stage") }
+            _uiState.update { it.copy(isBusy = false) }
+        }
+    }
+
+    // --- SERVICE TICKETS, QUOTES, CONTACTS ---
+
+    fun submitServiceTicket(
+        customerName: String,
+        phone: String,
+        email: String,
+        deviceModel: String,
+        serialNumber: String,
+        issueDescription: String,
+        priority: String,
+        onCreated: (String) -> Unit
+    ) {
+        if (_uiState.value.isBusy) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true) }
+            repository.createServiceTicket(
+                uid = currentUserId,
+                customerName = customerName,
+                phone = phone,
+                email = email,
+                deviceModel = deviceModel,
+                serialNumber = serialNumber,
+                issueDescription = issueDescription,
+                priority = priority
+            ).onSuccess { ticketNumber ->
+                _uiState.update { it.copy(isBusy = false, snackbarMessage = "Ticket $ticketNumber created!") }
+                onCreated(ticketNumber)
+            }.onFailure { err ->
+                _uiState.update { it.copy(isBusy = false, snackbarMessage = err.localizedMessage ?: "Ticket creation failed") }
+            }
+        }
+    }
+
+    fun submitQuote(product: Product, name: String, email: String, phone: String, quantity: Long, notes: String) {
+        if (_uiState.value.isBusy) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true) }
+            repository.createQuoteRequest(currentUserId, product, name, email, phone, quantity, notes)
+                .onSuccess {
+                    _uiState.update {
+                        it.copy(
+                            isBusy = false,
+                            quoteProduct = null,
+                            snackbarMessage = "Quote request sent for ${product.name}"
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(isBusy = false, snackbarMessage = err.localizedMessage ?: "Failed to submit quote")
+                    }
+                }
+        }
+    }
+
+    fun submitContact(name: String, email: String, phone: String, subject: String, message: String, onSuccess: () -> Unit) {
+        if (_uiState.value.isBusy) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true) }
+            repository.createContactInquiry(currentUserId, name, email, phone, subject, message)
+                .onSuccess {
+                    _uiState.update { it.copy(isBusy = false, snackbarMessage = "Inquiry sent! Our team will reach out shortly.") }
+                    onSuccess()
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(isBusy = false, snackbarMessage = err.localizedMessage ?: "Failed to submit inquiry")
+                    }
+                }
+        }
+    }
+
+    fun submitProductReview(product: Product, rating: Long, comment: String) {
+        if (_uiState.value.isBusy) return
+        val authorName = _uiState.value.userProfile?.name?.ifBlank { "MB Customer" } ?: "MB Customer"
+        val hasOrderedProduct = _uiState.value.orders.any { order ->
+            order.status != "Cancelled" && order.itemsSummary.contains(product.name, ignoreCase = true)
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true) }
+            repository.submitProductReview(
+                uid = currentUserId,
+                productId = product.id,
+                authorName = authorName,
+                rating = rating,
+                comment = comment,
+                verifiedBuyer = hasOrderedProduct
+            ).onSuccess {
+                _uiState.update { it.copy(isBusy = false, snackbarMessage = "Thanks! Your review has been saved.") }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(isBusy = false, snackbarMessage = err.localizedMessage ?: "Could not save review")
+                }
+            }
+        }
+    }
+
+    fun deleteProductReview(productId: String) {
+        if (_uiState.value.isBusy) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true) }
+            repository.deleteProductReview(currentUserId, productId)
+                .onSuccess {
+                    _uiState.update { it.copy(isBusy = false, snackbarMessage = "Your review was deleted") }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(isBusy = false, snackbarMessage = err.localizedMessage ?: "Could not delete review")
+                    }
+                }
+        }
+    }
+
 }
