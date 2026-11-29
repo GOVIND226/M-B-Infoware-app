@@ -6,8 +6,11 @@ import androidx.lifecycle.viewModelScope
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.mbinfoware.app.data.ai.AiChatCoordinator
 import com.mbinfoware.app.data.ai.AiChatMessage
 import com.mbinfoware.app.data.ai.AiChatUiState
+import com.mbinfoware.app.data.ai.AiLatencyBaselineReport
+import com.mbinfoware.app.data.ai.FirestoreAiChatPersistence
 import com.mbinfoware.app.data.ai.StoreAiAssistant
 import com.mbinfoware.app.data.model.AppPage
 import com.mbinfoware.app.data.model.CartEntry
@@ -26,8 +29,6 @@ import com.mbinfoware.app.data.repository.FirestoreStoreRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -41,8 +42,6 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeout
-import java.util.UUID
 
 data class StoreUiState(
     val isLoadingProfile: Boolean = true,
@@ -106,12 +105,26 @@ class StoreViewModel(
 
     private val _uiState = MutableStateFlow(StoreUiState())
     val uiState: StateFlow<StoreUiState> = _uiState.asStateFlow()
-    private var activeAiJob: Job? = null
-    private var persistedAiMessages: List<AiChatMessage> = emptyList()
-    private var optimisticAiMessages: List<AiChatMessage> = emptyList()
-    private var streamingAiMessage: AiChatMessage? = null
-    private var lastFailedAiUserMsgId: String? = null
-    private var lastAiSequenceOrder: Long = 0L
+
+    private val aiChatCoordinator = AiChatCoordinator(
+        currentUserId = currentUserId,
+        persistence = FirestoreAiChatPersistence(repository),
+        aiAssistant = aiAssistant,
+        scope = viewModelScope,
+        onSnapshotChanged = { snap ->
+            _uiState.update { st ->
+                st.copy(
+                    isLoadingAiHistory = snap.isLoadingHistory,
+                    aiMessages = snap.messages,
+                    aiChatState = snap.chatState,
+                    lastFailedAiPrompt = snap.lastFailedPrompt
+                )
+            }
+        },
+        onNotice = { msg -> showToast(msg) }
+    )
+
+    val aiLatencyBaseline: StateFlow<AiLatencyBaselineReport> = aiChatCoordinator.latencyBaseline
 
     init {
         bootstrapSessionAndStreams()
@@ -225,71 +238,13 @@ class StoreViewModel(
         viewModelScope.launch {
             repository.observeAiChatMessages(currentUserId)
                 .catch { err ->
-                    _uiState.update { it.copy(isLoadingAiHistory = false) }
+                    aiChatCoordinator.onHistoryStreamError()
                     handleStreamError("ai_chat_messages", err)
                 }
                 .collect { records ->
-                    val mapped = records.map { rec ->
-                        AiChatMessage(
-                            id = rec.id,
-                            isUser = rec.sender == "USER",
-                            text = rec.text,
-                            isStreaming = false,
-                            matchedProductIds = rec.matchedProductIds,
-                            sequenceOrder = rec.sequenceOrder,
-                            createdAt = rec.createdAt
-                        )
-                    }
-                    persistedAiMessages = mapped
-                    val maxSeq = mapped.maxOfOrNull { it.sequenceOrder } ?: 0L
-                    if (maxSeq > lastAiSequenceOrder) {
-                        lastAiSequenceOrder = maxSeq
-                    }
-                    val persistedIds = mapped.map { it.id }.toSet()
-                    optimisticAiMessages = optimisticAiMessages.filterNot { it.id in persistedIds }
-                    if (streamingAiMessage?.id in persistedIds && streamingAiMessage?.isStreaming == false) {
-                        streamingAiMessage = null
-                    }
-                    publishMergedAiMessages(isHistoryLoaded = true)
+                    aiChatCoordinator.onPersistedRecordsReceived(records)
                 }
         }
-    }
-
-    private fun publishMergedAiMessages(
-        isHistoryLoaded: Boolean = !_uiState.value.isLoadingAiHistory,
-        chatStateOverride: AiChatUiState? = null,
-        lastFailedPromptOverride: Pair<Boolean, String?>? = null
-    ) {
-        val persistedIds = persistedAiMessages.map { it.id }.toSet()
-        val combined = buildList {
-            addAll(persistedAiMessages)
-            optimisticAiMessages.forEach { opt ->
-                if (opt.id !in persistedIds) add(opt)
-            }
-            streamingAiMessage?.let { live ->
-                if (live.id !in persistedIds) {
-                    add(live)
-                }
-            }
-        }
-        _uiState.update { st ->
-            st.copy(
-                isLoadingAiHistory = !isHistoryLoaded,
-                aiMessages = combined,
-                aiChatState = chatStateOverride ?: st.aiChatState,
-                lastFailedAiPrompt = if (lastFailedPromptOverride != null) {
-                    lastFailedPromptOverride.second
-                } else {
-                    st.lastFailedAiPrompt
-                }
-            )
-        }
-    }
-
-    private fun nextAiSequenceOrder(): Long {
-        val next = maxOf(System.currentTimeMillis(), lastAiSequenceOrder + 1L)
-        lastAiSequenceOrder = next
-        return next
     }
 
     @OptIn(FlowPreview::class, ExperimentalCoroutinesApi::class)
@@ -472,163 +427,24 @@ class StoreViewModel(
     // --- GEMINI AI STORE ASSISTANT (FIREBASE AI LOGIC + LIVE FIRESTORE CONTEXT + PERSISTENT HISTORY) ---
 
     fun sendAiMessage(rawPrompt: String) {
-        val prompt = rawPrompt.trim()
-        if (prompt.isEmpty()) return
-        if (_uiState.value.aiChatState is AiChatUiState.Loading || _uiState.value.aiChatState is AiChatUiState.Streaming) {
-            return
-        }
+        aiChatCoordinator.sendMessage(rawPrompt) { _uiState.value }
+    }
 
-        val priorHistory = _uiState.value.aiMessages
-        val userSeq = nextAiSequenceOrder()
-        val userMsgId = "u_${UUID.randomUUID().toString().replace("-", "").take(12)}"
-        val assistantMsgId = "a_${UUID.randomUUID().toString().replace("-", "").take(12)}"
-        val userMsg = AiChatMessage(
-            id = userMsgId,
-            isUser = true,
-            text = prompt,
-            sequenceOrder = userSeq
-        )
-
-        lastFailedAiUserMsgId = null
-        optimisticAiMessages = optimisticAiMessages + userMsg
-        streamingAiMessage = null
-        publishMergedAiMessages(
-            chatStateOverride = AiChatUiState.Loading,
-            lastFailedPromptOverride = true to null
-        )
-
-        activeAiJob?.cancel()
-        activeAiJob = viewModelScope.launch {
-            // Persist user's prompt to Cloud Firestore immediately so it survives restarts
-            repository.saveAiChatMessage(
-                uid = currentUserId,
-                messageId = userMsgId,
-                sender = "USER",
-                text = prompt,
-                matchedProductIds = emptyList(),
-                sequenceOrder = userSeq
-            ).onFailure { err ->
-                Log.w("StoreAiChat", "Could not persist user chat message: ${err.localizedMessage}")
-            }
-
-            val accumulated = StringBuilder()
-            try {
-                withTimeout(60_000L) {
-                    aiAssistant.streamReply(
-                        userQuestion = prompt,
-                        history = priorHistory,
-                        state = _uiState.value
-                    ).collect { chunk ->
-                        if (chunk.isNotEmpty()) {
-                            accumulated.append(chunk)
-                            val partial = accumulated.toString()
-                            streamingAiMessage = AiChatMessage(
-                                id = assistantMsgId,
-                                isUser = false,
-                                text = partial,
-                                isStreaming = true,
-                                sequenceOrder = userSeq + 1L
-                            )
-                            publishMergedAiMessages(
-                                chatStateOverride = AiChatUiState.Streaming(partial)
-                            )
-                        }
-                    }
-                }
-
-                val finalReply = accumulated.toString().trim()
-                if (finalReply.isNotEmpty()) {
-                    val matchedIds = aiAssistant.extractMentionedProductIds(finalReply, _uiState.value.products)
-                    val assistantSeq = nextAiSequenceOrder()
-                    val finalizedAssistantMsg = AiChatMessage(
-                        id = assistantMsgId,
-                        isUser = false,
-                        text = finalReply,
-                        isStreaming = false,
-                        matchedProductIds = matchedIds,
-                        sequenceOrder = assistantSeq
-                    )
-                    streamingAiMessage = null
-                    optimisticAiMessages = optimisticAiMessages + finalizedAssistantMsg
-                    publishMergedAiMessages(
-                        chatStateOverride = AiChatUiState.Idle,
-                        lastFailedPromptOverride = true to null
-                    )
-
-                    repository.saveAiChatMessage(
-                        uid = currentUserId,
-                        messageId = assistantMsgId,
-                        sender = "ASSISTANT",
-                        text = finalReply,
-                        matchedProductIds = matchedIds,
-                        sequenceOrder = assistantSeq
-                    ).onFailure { err ->
-                        Log.w("StoreAiChat", "Could not persist assistant reply: ${err.localizedMessage}")
-                    }
-                } else {
-                    streamingAiMessage = null
-                    lastFailedAiUserMsgId = userMsgId
-                    publishMergedAiMessages(
-                        chatStateOverride = AiChatUiState.Error("The assistant returned an empty response. Please try again."),
-                        lastFailedPromptOverride = true to prompt
-                    )
-                }
-            } catch (e: TimeoutCancellationException) {
-                Log.e("StoreAiChat", "Gemini chat generation timed out", e)
-                streamingAiMessage = streamingAiMessage?.takeIf { it.text.isNotBlank() }?.copy(isStreaming = false)
-                lastFailedAiUserMsgId = userMsgId
-                publishMergedAiMessages(
-                    chatStateOverride = AiChatUiState.Error("Response timed out after 60 seconds. Please check your connection and try again."),
-                    lastFailedPromptOverride = true to prompt
-                )
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.e("StoreAiChat", "Firebase AI chat generation failed", e)
-                streamingAiMessage = streamingAiMessage?.takeIf { it.text.isNotBlank() }?.copy(isStreaming = false)
-                lastFailedAiUserMsgId = userMsgId
-                publishMergedAiMessages(
-                    chatStateOverride = AiChatUiState.Error(e.localizedMessage ?: "Could not reach Gemini assistant right now."),
-                    lastFailedPromptOverride = true to prompt
-                )
-            }
-        }
+    fun cancelActiveAiRequest() {
+        aiChatCoordinator.cancelActiveRequest()
     }
 
     fun retryLastAiMessage() {
-        val retryPrompt = _uiState.value.lastFailedAiPrompt ?: return
-        val failedMsgId = lastFailedAiUserMsgId
-        lastFailedAiUserMsgId = null
-        streamingAiMessage = null
-        if (failedMsgId != null) {
-            optimisticAiMessages = optimisticAiMessages.filterNot { it.id == failedMsgId }
-            persistedAiMessages = persistedAiMessages.filterNot { it.id == failedMsgId }
-            viewModelScope.launch {
-                repository.deleteAiChatMessage(currentUserId, failedMsgId)
-            }
-        }
-        publishMergedAiMessages(
-            chatStateOverride = AiChatUiState.Idle,
-            lastFailedPromptOverride = true to null
-        )
-        sendAiMessage(retryPrompt)
+        aiChatCoordinator.retryLastMessage { _uiState.value }
     }
 
     fun clearAiChat() {
-        activeAiJob?.cancel()
-        lastFailedAiUserMsgId = null
-        persistedAiMessages = emptyList()
-        optimisticAiMessages = emptyList()
-        streamingAiMessage = null
-        publishMergedAiMessages(
-            chatStateOverride = AiChatUiState.Idle,
-            lastFailedPromptOverride = true to null
-        )
-        viewModelScope.launch {
-            repository.clearAiChatMessages(currentUserId)
-                .onSuccess { showToast("Chat history cleared") }
-                .onFailure { showToast(it.localizedMessage ?: "Could not clear cloud chat history") }
-        }
+        aiChatCoordinator.clearChat()
+    }
+
+    override fun onCleared() {
+        aiChatCoordinator.onCleared()
+        super.onCleared()
     }
 
     // --- CART & WISHLIST ---

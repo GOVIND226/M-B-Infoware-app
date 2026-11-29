@@ -42,6 +42,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -59,6 +60,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -167,13 +169,25 @@ fun AiChatBottomSheet(
     onRetry: () -> Unit,
     onClearChat: () -> Unit,
     onOpenProduct: (Product) -> Unit,
-    onAddToCart: (Product) -> Unit
+    onAddToCart: (Product) -> Unit,
+    onCancelGeneration: (() -> Unit)? = null
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var draftMessage by remember { mutableStateOf("") }
     val listState = rememberLazyListState()
     val isGenerating = state.aiChatState is AiChatUiState.Loading || state.aiChatState is AiChatUiState.Streaming
     val productsById = remember(state.products) { state.products.associateBy { it.id } }
+
+    // Track whether the viewport is near the latest message so streaming never hijacks manual scrollback.
+    val isNearBottom by remember(listState) {
+        derivedStateOf {
+            val layoutInfo = listState.layoutInfo
+            val total = layoutInfo.totalItemsCount
+            if (total == 0) return@derivedStateOf true
+            val lastVisible = layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+            lastVisible >= total - 2
+        }
+    }
 
     LaunchedEffect(Unit) {
         val totalItems = state.aiMessages.size + 1
@@ -182,10 +196,22 @@ fun AiChatBottomSheet(
         }
     }
 
-    LaunchedEffect(state.aiMessages.size, state.aiMessages.lastOrNull()?.text?.length, state.aiChatState) {
-        val totalItems = state.aiMessages.size + 1
-        if (totalItems > 0) {
-            listState.animateScrollToItem(totalItems - 1)
+    // Smoothly scroll when a new message arrives or loading/error cards appear.
+    LaunchedEffect(state.aiMessages.size, state.aiChatState is AiChatUiState.Loading, state.aiChatState is AiChatUiState.Error) {
+        val lastIndex = listState.layoutInfo.totalItemsCount - 1
+        if (lastIndex >= 0 && isNearBottom) {
+            listState.animateScrollToItem(lastIndex)
+        }
+    }
+
+    // During streaming updates, snap without restarting animations on every flushed batch.
+    val streamingLength = (state.aiChatState as? AiChatUiState.Streaming)?.text?.length ?: 0
+    LaunchedEffect(streamingLength) {
+        if (streamingLength > 0 && isNearBottom) {
+            val lastIndex = listState.layoutInfo.totalItemsCount - 1
+            if (lastIndex >= 0) {
+                listState.scrollToItem(lastIndex, scrollOffset = Int.MAX_VALUE / 4)
+            }
         }
     }
 
@@ -355,10 +381,18 @@ fun AiChatBottomSheet(
                     }
                 }
 
-                items(state.aiMessages, key = { it.id }) { msg ->
+                items(
+                    items = state.aiMessages,
+                    key = { it.id },
+                    contentType = { if (it.isUser) "user_bubble" else "assistant_bubble" }
+                ) { msg ->
+                    val matchedProducts = remember(msg.matchedProductIds, productsById) {
+                        if (msg.matchedProductIds.isEmpty()) emptyList()
+                        else msg.matchedProductIds.mapNotNull { productsById[it] }
+                    }
                     ChatMessageBubble(
                         message = msg,
-                        matchedProducts = msg.matchedProductIds.mapNotNull { productsById[it] },
+                        matchedProducts = matchedProducts,
                         onOpenProduct = onOpenProduct,
                         onAddToCart = onAddToCart
                     )
@@ -481,25 +515,33 @@ fun AiChatBottomSheet(
                         .testTag("ai_chat_input")
                 )
 
+                val canCancel = isGenerating && onCancelGeneration != null
+                val canSend = draftMessage.isNotBlank() && !isGenerating
                 Surface(
                     onClick = {
-                        if (draftMessage.isNotBlank() && !isGenerating) {
+                        if (canCancel) {
+                            onCancelGeneration?.invoke()
+                        } else if (canSend) {
                             val text = draftMessage.trim()
                             draftMessage = ""
                             onSendMessage(text)
                         }
                     },
-                    enabled = draftMessage.isNotBlank() && !isGenerating,
+                    enabled = canCancel || canSend,
                     shape = CircleShape,
-                    color = if (draftMessage.isNotBlank() && !isGenerating) BrandBlue else BorderHairline,
+                    color = when {
+                        canCancel -> DangerRed
+                        canSend -> BrandBlue
+                        else -> BorderHairline
+                    },
                     modifier = Modifier
                         .size(50.dp)
-                        .testTag("ai_chat_send_button")
+                        .testTag(if (canCancel) "ai_chat_cancel_button" else "ai_chat_send_button")
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
-                            imageVector = Icons.AutoMirrored.Filled.Send,
-                            contentDescription = "Send message",
+                            imageVector = if (canCancel) Icons.Filled.Stop else Icons.AutoMirrored.Filled.Send,
+                            contentDescription = if (canCancel) "Stop response" else "Send message",
                             tint = Color.White,
                             modifier = Modifier.size(20.dp)
                         )
@@ -542,8 +584,9 @@ private fun ChatMessageBubble(
         }
 
         if (!message.isStreaming && message.createdAt != null) {
+            val formattedTime = remember(message.createdAt) { formatTimestamp(message.createdAt) }
             Text(
-                text = formatTimestamp(message.createdAt),
+                text = formattedTime,
                 style = MaterialTheme.typography.labelSmall,
                 color = InkMuted,
                 modifier = Modifier.padding(horizontal = 4.dp)

@@ -767,7 +767,8 @@ private fun AuthenticatedStoreHost(
             },
             onAddToCart = { product ->
                 viewModel.incrementCart(product)
-            }
+            },
+            onCancelGeneration = { viewModel.cancelActiveAiRequest() }
         )
     }
 
