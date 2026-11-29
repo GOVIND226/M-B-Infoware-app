@@ -117,13 +117,14 @@ class AiFailureRegressionAndDiagnosticTest {
     // --- ROOT CAUSE 1 REGRESSION TESTS: gemini-3.8-flash ThinkingLevel Compatibility ---
 
     @Test
-    fun defaultFirebaseClientUsesSupportedLowThinkingLevelForGemini38Flash() {
+    fun defaultFirebaseClientUsesFastGemini35FlashLiteWithNativeTemperatureAndNoForcedThinkingStall() {
         val client = FirebaseAiModelStreamClient()
 
-        assertEquals("gemini-3.8-flash", client.modelName)
-        assertEquals(ThinkingLevel.LOW, client.effectiveThinkingLevel)
-        assertNotEquals(ThinkingLevel.MINIMAL, client.effectiveThinkingLevel)
-        assertEquals("level_low", client.thinkingConfigLabel)
+        assertEquals("gemini-3.5-flash-lite", client.modelName)
+        assertEquals(null, client.configuredTemperature)
+        assertEquals(null, client.effectiveThinkingLevel)
+        assertEquals("default", client.thinkingConfigLabel)
+        assertEquals(60_000L, AiChatCoordinator.DEFAULT_REQUEST_TIMEOUT_MS)
     }
 
     @Test
@@ -489,5 +490,89 @@ class AiFailureRegressionAndDiagnosticTest {
         assertEquals(0, m.retryAttempts)
         assertFalse(m.streamEstablished)
         assertFalse(m.firstChunkReceived)
+    }
+
+    @Test
+    fun timeoutAfterPriorRetryableErrorPreservesPreviousErrorCodeInPrivacySafeDiagnosticRef() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val clock = MonotonicClock { testScheduler.currentTime * 1_000_000L }
+        val attemptCount = AtomicInteger(0)
+        val snapshots = mutableListOf<AiChatSnapshot>()
+        val client = object : AiModelStreamClient {
+            override val modelName = "gemini-3.5-flash-lite"
+            override val thinkingConfigLabel = "default"
+            override fun streamContent(turns: List<AiPromptTurn>): Flow<AiStreamChunk> = flow {
+                val n = attemptCount.incrementAndGet()
+                if (n == 1) {
+                    delay(500L)
+                    throw newSdkServerException("503 UNAVAILABLE: Service temporarily overloaded")
+                }
+                delay(10_000L)
+                emit(AiStreamChunk("Too late"))
+            }
+        }
+        val coordinator = AiChatCoordinator(
+            currentUserId = "cust_1",
+            persistence = RecordingPersistence(),
+            aiAssistant = StoreAiAssistant(client),
+            scope = this,
+            defaultDispatcher = dispatcher,
+            ioDispatcher = dispatcher,
+            clock = clock,
+            requestTimeoutMs = 3_000L,
+            retryBaseDelayMs = 100L,
+            retryJitterProvider = { 0L },
+            appCheckStatusProvider = { "RELEASE_RECAPTCHA_CONFIGURED" },
+            onSnapshotChanged = { snapshots.add(it) }
+        )
+
+        coordinator.sendMessage("Best printer for home use?") { richTestState() }
+        advanceUntilIdle()
+
+        val err = snapshots.last().chatState as? AiChatUiState.Error
+        assertNotNull(err)
+        val ref = err!!.diagnosticRef
+        assertNotNull(ref)
+        assertTrue("Expected STREAM_OPEN stage in ref: $ref", ref!!.contains("STREAM_OPEN"))
+        assertTrue("Expected REQUEST_TIMEOUT in ref: $ref", ref.contains("REQUEST_TIMEOUT"))
+        assertTrue("Expected REL_RECAP in ref: $ref", ref.contains("REL_RECAP"))
+        assertTrue("Expected prior 503 code preserved in ref: $ref", ref.contains("prev 503_UNAVAILABLE"))
+        assertFalse("Diagnostic ref must never include customer PII", ref.contains("Rohan"))
+    }
+
+    @Test
+    fun slowTransientFailureWithLowRemainingBudgetSkipsDoomedRetryAndSurfacesRealError() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val clock = MonotonicClock { testScheduler.currentTime * 1_000_000L }
+        val attemptCount = AtomicInteger(0)
+        val metrics = mutableListOf<AiRequestMetrics>()
+        val client = object : AiModelStreamClient {
+            override val modelName = "gemini-3.5-flash-lite"
+            override val thinkingConfigLabel = "default"
+            override fun streamContent(turns: List<AiPromptTurn>): Flow<AiStreamChunk> = flow {
+                attemptCount.incrementAndGet()
+                // Takes 50s out of 60s budget -> only 10s left (< 15s MIN_RETRY_REMAINING_BUDGET_MS)
+                delay(50_000L)
+                throw newSdkServerException("503 UNAVAILABLE: Backend overloaded")
+            }
+        }
+        val coordinator = AiChatCoordinator(
+            currentUserId = "cust_1",
+            persistence = RecordingPersistence(),
+            aiAssistant = StoreAiAssistant(client),
+            scope = this,
+            defaultDispatcher = dispatcher,
+            ioDispatcher = dispatcher,
+            clock = clock,
+            requestTimeoutMs = 60_000L,
+            telemetrySink = { metrics.add(it) }
+        )
+
+        coordinator.sendMessage("Best printer for home use?") { richTestState() }
+        advanceUntilIdle()
+
+        assertEquals("Must not launch a doomed retry with <15s remaining", 1, attemptCount.get())
+        assertEquals(AiErrorCategory.SERVER_TRANSIENT, metrics.single().errorCategory)
+        assertEquals(0, metrics.single().retryAttempts)
     }
 }

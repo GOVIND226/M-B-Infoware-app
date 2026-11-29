@@ -441,12 +441,24 @@ fun AiChatBottomSheet(
                                         modifier = Modifier.size(18.dp)
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
-                                    Text(
-                                        text = state.aiChatState.message,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = DangerRed,
-                                        modifier = Modifier.weight(1f)
-                                    )
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Text(
+                                            text = state.aiChatState.message,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = DangerRed
+                                        )
+                                        val diagRef = state.aiChatState.diagnosticRef
+                                        if (!diagRef.isNullOrBlank()) {
+                                            Text(
+                                                text = diagRef,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = InkMuted
+                                            )
+                                        }
+                                    }
                                 }
                                 OutlinedButton(
                                     onClick = onRetry,

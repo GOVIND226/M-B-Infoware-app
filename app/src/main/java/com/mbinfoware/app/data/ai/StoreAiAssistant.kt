@@ -34,7 +34,10 @@ sealed interface AiChatUiState {
     data object Idle : AiChatUiState
     data object Loading : AiChatUiState
     data class Streaming(val text: String) : AiChatUiState
-    data class Error(val message: String) : AiChatUiState
+    data class Error(
+        val message: String,
+        val diagnosticRef: String? = null
+    ) : AiChatUiState
 }
 
 data class AiPromptTurn(
@@ -76,19 +79,30 @@ interface AiModelStreamClient {
 
 class FirebaseAiModelStreamClient(
     override val modelName: String = DEFAULT_MODEL_NAME,
-    requestedThinkingLevel: ThinkingLevel = DEFAULT_THINKING_LEVEL,
-    private val temperature: Float = 0.35f,
-    private val maxOutputTokens: Int = 650,
+    requestedThinkingLevel: ThinkingLevel? = DEFAULT_THINKING_LEVEL,
+    private val temperature: Float? = null,
+    private val maxOutputTokens: Int = DEFAULT_MAX_OUTPUT_TOKENS,
+    private val fallbackModelName: String? = FALLBACK_MODEL_NAME,
+    private val requestTimeoutMs: Long = DEFAULT_SDK_REQUEST_TIMEOUT_MS,
     private val systemInstructions: String = StoreAiAssistant.SYSTEM_INSTRUCTIONS
 ) : AiModelStreamClient {
 
     /**
-     * Validated thinking level guaranteed to be supported by [modelName].
-     * `gemini-3.8-flash` supports `LOW`, `MEDIUM`, and `HIGH` (rejecting `MINIMAL` with HTTP 400).
+     * Validated thinking level guaranteed to be supported by [modelName], or `null` to use the
+     * model's native fast default (avoiding unnecessary hidden thinking stalls).
+     * When explicitly specified, `gemini-3.8-flash` and `gemini-3.7-flash` normalize `MINIMAL` -> `LOW`.
      */
-    val effectiveThinkingLevel: ThinkingLevel = resolveCompatibleThinkingLevel(modelName, requestedThinkingLevel)
+    val effectiveThinkingLevel: ThinkingLevel? =
+        requestedThinkingLevel?.let { resolveCompatibleThinkingLevel(modelName, it) }
+
+    /**
+     * Gemini 3 models require default temperature (`1.0` / omitted) to prevent reasoning loops and
+     * stalls. Any explicit custom temperature is exposed for verification and defaults to `null`.
+     */
+    val configuredTemperature: Float? = temperature
 
     override val thinkingConfigLabel: String = when (effectiveThinkingLevel) {
+        null -> "default"
         ThinkingLevel.MINIMAL -> "level_minimal"
         ThinkingLevel.LOW -> "level_low"
         ThinkingLevel.MEDIUM -> "level_medium"
@@ -98,29 +112,49 @@ class FirebaseAiModelStreamClient(
 
     private val modelInitialized = AtomicBoolean(false)
 
-    // Lazily initialize on first inference so app startup stays lightweight and safe after App Check init.
-    private val model by lazy {
+    private fun buildGenerativeModel(targetModelName: String, targetThinkingLevel: ThinkingLevel?) =
         Firebase.ai.generativeModel(
-            modelName = modelName,
+            modelName = targetModelName,
             generationConfig = generationConfig {
-                temperature = this@FirebaseAiModelStreamClient.temperature
+                // Keep temperature unset (Gemini 3 native default 1.0) unless explicitly overridden,
+                // avoiding documented Gemini 3 low-temperature thinking stalls/loops.
+                this@FirebaseAiModelStreamClient.temperature?.let { this.temperature = it }
                 maxOutputTokens = this@FirebaseAiModelStreamClient.maxOutputTokens
-                thinkingConfig = thinkingConfig {
-                    this.thinkingLevel = this@FirebaseAiModelStreamClient.effectiveThinkingLevel
-                    this.includeThoughts = false
+                if (targetThinkingLevel != null) {
+                    thinkingConfig = thinkingConfig {
+                        this.thinkingLevel = targetThinkingLevel
+                        this.includeThoughts = false
+                    }
                 }
             },
             systemInstruction = content {
                 text(systemInstructions)
-            }
+            },
+            requestOptions = com.google.firebase.ai.type.RequestOptions(requestTimeoutMs)
         )
+
+    // Lazily initialize on first inference so app startup stays lightweight and safe after App Check init.
+    private val primaryModel by lazy {
+        buildGenerativeModel(modelName, effectiveThinkingLevel)
+    }
+
+    private val fallbackModel by lazy {
+        val fb = fallbackModelName?.takeIf { it.isNotBlank() && !it.equals(modelName, ignoreCase = true) }
+        fb?.let {
+            buildGenerativeModel(
+                targetModelName = it,
+                targetThinkingLevel = effectiveThinkingLevel?.let { lvl ->
+                    resolveCompatibleThinkingLevel(it, lvl)
+                }
+            )
+        }
     }
 
     override fun streamContent(turns: List<AiPromptTurn>): Flow<AiStreamChunk> = flow {
         val wasCold = modelInitialized.compareAndSet(false, true)
         val initStart = System.nanoTime()
         val resolvedModel = try {
-            model
+            primaryModel
         } catch (t: Throwable) {
             if (wasCold) {
                 modelInitialized.set(false)
@@ -130,39 +164,97 @@ class FirebaseAiModelStreamClient(
         val initMs = if (wasCold) nanosToMillis(initStart, System.nanoTime()) else 0L
 
         val requestContents: List<Content> = buildRequestContents(turns)
+        var emittedAnyChunk = false
         var emittedInitMeta = false
-        emitAll(
-            resolvedModel.generateContentStream(requestContents).mapNotNull { response ->
-                val chunkText = response.text.orEmpty()
-                val usage = response.usageMetadata?.let { u ->
-                    AiTokenUsage(
-                        promptTokens = u.promptTokenCount,
-                        candidateTokens = u.candidatesTokenCount ?: 0,
-                        thoughtTokens = u.thoughtsTokenCount,
-                        cachedTokens = u.cachedContentTokenCount,
-                        totalTokens = u.totalTokenCount
-                    )
+
+        try {
+            emitAll(
+                resolvedModel.generateContentStream(requestContents).mapNotNull { response ->
+                    val chunkText = response.text.orEmpty()
+                    val usage = response.usageMetadata?.let { u ->
+                        AiTokenUsage(
+                            promptTokens = u.promptTokenCount,
+                            candidateTokens = u.candidatesTokenCount ?: 0,
+                            thoughtTokens = u.thoughtsTokenCount,
+                            cachedTokens = u.cachedContentTokenCount,
+                            totalTokens = u.totalTokenCount
+                        )
+                    }
+                    if (chunkText.isEmpty() && usage == null) {
+                        null
+                    } else {
+                        emittedAnyChunk = true
+                        val coldFlag = !emittedInitMeta && wasCold
+                        val coldMs = if (!emittedInitMeta) initMs else 0L
+                        emittedInitMeta = true
+                        AiStreamChunk(
+                            text = chunkText,
+                            usage = usage,
+                            isColdModelInit = coldFlag,
+                            modelInitMs = coldMs
+                        )
+                    }
                 }
-                if (chunkText.isEmpty() && usage == null) {
-                    null
-                } else {
-                    val coldFlag = !emittedInitMeta && wasCold
-                    val coldMs = if (!emittedInitMeta) initMs else 0L
-                    emittedInitMeta = true
-                    AiStreamChunk(
-                        text = chunkText,
-                        usage = usage,
-                        isColdModelInit = coldFlag,
-                        modelInitMs = coldMs
-                    )
-                }
+            )
+        } catch (primaryErr: Throwable) {
+            val diag = AiErrorClassifier.diagnose(primaryErr)
+            val secondary = if (!emittedAnyChunk && diag.category == AiErrorCategory.MODEL_UNAVAILABLE_OR_CONFIG) {
+                fallbackModel
+            } else {
+                null
             }
-        )
+            if (secondary == null) {
+                throw primaryErr
+            }
+            emitAll(
+                secondary.generateContentStream(requestContents).mapNotNull { response ->
+                    val chunkText = response.text.orEmpty()
+                    val usage = response.usageMetadata?.let { u ->
+                        AiTokenUsage(
+                            promptTokens = u.promptTokenCount,
+                            candidateTokens = u.candidatesTokenCount ?: 0,
+                            thoughtTokens = u.thoughtsTokenCount,
+                            cachedTokens = u.cachedContentTokenCount,
+                            totalTokens = u.totalTokenCount
+                        )
+                    }
+                    if (chunkText.isEmpty() && usage == null) {
+                        null
+                    } else {
+                        val coldFlag = !emittedInitMeta && wasCold
+                        val coldMs = if (!emittedInitMeta) initMs else 0L
+                        emittedInitMeta = true
+                        AiStreamChunk(
+                            text = chunkText,
+                            usage = usage,
+                            isColdModelInit = coldFlag,
+                            modelInitMs = coldMs
+                        )
+                    }
+                }
+            )
+        }
     }
 
     companion object {
-        const val DEFAULT_MODEL_NAME: String = "gemini-3.8-flash"
-        val DEFAULT_THINKING_LEVEL: ThinkingLevel = ThinkingLevel.LOW
+        /**
+         * Ultra-fast Gemini 3 Flash-Lite workhorse model (billing not required) for snappy
+         * interactive store Q&A without long hidden thinking delays.
+         */
+        const val DEFAULT_MODEL_NAME: String = "gemini-3.5-flash-lite"
+
+        /**
+         * Automatic single-hop fallback model if the primary model is unavailable for any project config.
+         */
+        const val FALLBACK_MODEL_NAME: String = "gemini-3.8-flash"
+
+        /**
+         * Omit custom ThinkingConfig by default so Gemini 3 uses its native fast defaults.
+         */
+        val DEFAULT_THINKING_LEVEL: ThinkingLevel? = null
+
+        const val DEFAULT_MAX_OUTPUT_TOKENS: Int = 1024
+        const val DEFAULT_SDK_REQUEST_TIMEOUT_MS: Long = 55_000L
 
         /**
          * Ensures the configured [ThinkingLevel] is supported by [modelName].

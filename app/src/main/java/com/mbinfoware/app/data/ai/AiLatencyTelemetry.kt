@@ -656,6 +656,47 @@ object AiErrorClassifier {
                 "Could not get a response from the assistant right now. Please try again."
         }
     }
+
+    /**
+     * Compact, privacy-safe technical reference tag for the error card (strictly free of PII,
+     * prompts, replies, API keys, or App Check tokens) so on-device failures are immediately
+     * actionable without requiring ADB logcat access.
+     */
+    fun formatDiagnosticRef(
+        stage: AiFailureStage,
+        diagnostic: AiErrorDiagnostic,
+        appCheckStatus: String,
+        retryAttempts: Int,
+        priorAttemptCode: String? = null
+    ): String {
+        val shortAppCheck = when (appCheckStatus) {
+            "DEBUG_WITH_INTENT_TOKEN" -> "DBG_TOK"
+            "DEBUG_WITHOUT_INTENT_TOKEN" -> "DBG_NOTOK"
+            "RELEASE_RECAPTCHA_CONFIGURED" -> "REL_RECAP"
+            "RELEASE_MISSING_SITE_KEY" -> "REL_NOKEY"
+            "RELEASE_BLANK_SITE_KEY" -> "REL_BLANKKEY"
+            "INIT_FAILED" -> "AC_FAIL"
+            else -> "AC_NONE"
+        }
+        val codePart = buildString {
+            diagnostic.httpStatusCode?.let { append(it).append(' ') }
+            append(diagnostic.apiErrorCode ?: diagnostic.category.name)
+        }
+        return buildString {
+            append("Ref: ")
+            append(stage.name)
+            append(" • ")
+            append(codePart)
+            append(" • ")
+            append(shortAppCheck)
+            if (retryAttempts > 0) {
+                append(" • r").append(retryAttempts)
+            }
+            if (!priorAttemptCode.isNullOrBlank()) {
+                append(" (prev ").append(priorAttemptCode).append(')')
+            }
+        }
+    }
 }
 
 internal fun nanosToMillis(startNanos: Long, endNanos: Long): Long =

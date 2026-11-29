@@ -14,6 +14,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -234,6 +235,7 @@ class AiChatCoordinator(
             var latestUsage: AiTokenUsage? = null
             var lastFlushNanos = 0L
             var lastFlushedLength = 0
+            var lastRetryableDiag: AiErrorDiagnostic? = null
             val appCheckSnapshot = appCheckStatusProvider()
 
             fun flushStreamingUi(force: Boolean) {
@@ -269,7 +271,9 @@ class AiChatCoordinator(
                     var attempt = 0
                     while (true) {
                         try {
-                            aiAssistant.streamPreparedReply(prepared).collect { chunk ->
+                            aiAssistant.streamPreparedReply(prepared)
+                                .flowOn(ioDispatcher)
+                                .collect { chunk ->
                                 streamEstablished = true
                                 if (chunk.isColdModelInit) {
                                     isColdModelInit = true
@@ -299,10 +303,17 @@ class AiChatCoordinator(
                             if (e is AiModelInitializationException) {
                                 modelInitSucceeded = false
                             }
+                            val attemptDiag = AiErrorClassifier.diagnose(e)
+                            val elapsedMs = nanosToMillis(geminiStartNanos, clock.elapsedNanos())
+                            val remainingMs = (requestTimeoutMs - elapsedMs).coerceAtLeast(0L)
+                            val hasRetryBudget = requestTimeoutMs < MIN_RETRY_REMAINING_BUDGET_MS * 2L ||
+                                remainingMs >= MIN_RETRY_REMAINING_BUDGET_MS
                             if (!hasEmittedFirstToken &&
                                 attempt < maxPreTokenRetries &&
-                                AiErrorClassifier.isRetryableBeforeFirstToken(e)
+                                attemptDiag.isRetryableBeforeFirstToken &&
+                                hasRetryBudget
                             ) {
+                                lastRetryableDiag = attemptDiag
                                 attempt += 1
                                 retryAttempts = attempt
                                 val expDelay = retryBaseDelayMs * (1L shl (attempt - 1))
@@ -449,7 +460,13 @@ class AiChatCoordinator(
                             lastFailedUserMsgId = userMsgId
                             lastFailedPrompt = prompt
                             chatState = AiChatUiState.Error(
-                                AiErrorClassifier.userFriendlyMessage(emptyDiag, requestTimeoutMs / 1000L)
+                                message = AiErrorClassifier.userFriendlyMessage(emptyDiag, requestTimeoutMs / 1000L),
+                                diagnosticRef = AiErrorClassifier.formatDiagnosticRef(
+                                    stage = AiFailureStage.EMPTY_OUTPUT,
+                                    diagnostic = emptyDiag,
+                                    appCheckStatus = appCheckSnapshot,
+                                    retryAttempts = retryAttempts
+                                )
                             )
                             isRequestActive = false
                             buildSnapshotLocked()
@@ -488,19 +505,30 @@ class AiChatCoordinator(
             } catch (e: TimeoutCancellationException) {
                 val diag = AiErrorClassifier.diagnose(e)
                 val stage = resolveFailureStage(modelInitSucceeded, streamEstablished, e)
+                val priorCode = lastRetryableDiag?.let { prev ->
+                    listOfNotNull(prev.httpStatusCode?.toString(), prev.apiErrorCode ?: prev.category.name).joinToString("_")
+                }
+                val diagRef = AiErrorClassifier.formatDiagnosticRef(
+                    stage = stage,
+                    diagnostic = diag,
+                    appCheckStatus = appCheckSnapshot,
+                    retryAttempts = retryAttempts,
+                    priorAttemptCode = priorCode
+                )
                 runCatching {
                     Log.e(
                         TAG,
                         "Gemini request timed out req=$requestId stage=${stage.name} ex=${diag.exceptionClass} " +
                             "modelInitOk=$modelInitSucceeded appCheck=$appCheckSnapshot streamOpen=$streamEstablished " +
-                            "firstChunk=$hasEmittedFirstToken retries=$retryAttempts"
+                            "firstChunk=$hasEmittedFirstToken retries=$retryAttempts prev=${priorCode ?: "none"}"
                     )
                 }
                 val snap = finalizeFailureLocked(
                     requestToken = requestToken,
                     userMsgId = userMsgId,
                     prompt = prompt,
-                    message = AiErrorClassifier.userFriendlyMessage(diag, requestTimeoutMs / 1000L)
+                    message = AiErrorClassifier.userFriendlyMessage(diag, requestTimeoutMs / 1000L),
+                    diagnosticRef = diagRef
                 )
                 snap?.let(onSnapshotChanged)
                 recordTerminalMetrics(
@@ -590,11 +618,18 @@ class AiChatCoordinator(
                             "firstChunk=$hasEmittedFirstToken retries=$retryAttempts"
                     )
                 }
+                val diagRef = AiErrorClassifier.formatDiagnosticRef(
+                    stage = stage,
+                    diagnostic = diag,
+                    appCheckStatus = appCheckSnapshot,
+                    retryAttempts = retryAttempts
+                )
                 val snap = finalizeFailureLocked(
                     requestToken = requestToken,
                     userMsgId = userMsgId,
                     prompt = prompt,
-                    message = AiErrorClassifier.userFriendlyMessage(diag, requestTimeoutMs / 1000L)
+                    message = AiErrorClassifier.userFriendlyMessage(diag, requestTimeoutMs / 1000L),
+                    diagnosticRef = diagRef
                 )
                 snap?.let(onSnapshotChanged)
                 recordTerminalMetrics(
@@ -724,7 +759,8 @@ class AiChatCoordinator(
         requestToken: Long,
         userMsgId: String,
         prompt: String,
-        message: String
+        message: String,
+        diagnosticRef: String? = null
     ): AiChatSnapshot? = synchronized(stateLock) {
         if (activeRequestToken != requestToken) return null
         val partial = streamingMessage?.takeIf { it.text.isNotBlank() }?.copy(isStreaming = false)
@@ -734,7 +770,7 @@ class AiChatCoordinator(
         }
         lastFailedUserMsgId = userMsgId
         lastFailedPrompt = prompt
-        chatState = AiChatUiState.Error(message)
+        chatState = AiChatUiState.Error(message = message, diagnosticRef = diagnosticRef)
         isRequestActive = false
         buildSnapshotLocked()
     }
@@ -857,7 +893,8 @@ class AiChatCoordinator(
 
     companion object {
         private const val TAG = "StoreAiChat"
-        const val DEFAULT_REQUEST_TIMEOUT_MS: Long = 45_000L
+        const val DEFAULT_REQUEST_TIMEOUT_MS: Long = 60_000L
+        const val MIN_RETRY_REMAINING_BUDGET_MS: Long = 15_000L
         const val DEFAULT_STREAM_FLUSH_INTERVAL_MS: Long = 50L
         const val DEFAULT_MAX_PRE_TOKEN_RETRIES: Int = 2
         const val DEFAULT_RETRY_BASE_DELAY_MS: Long = 350L
