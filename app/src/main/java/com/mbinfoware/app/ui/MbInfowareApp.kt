@@ -95,7 +95,6 @@ import com.mbinfoware.app.security.AuthEntryViewModel
 import com.mbinfoware.app.security.AuthErrorFeedback
 import com.mbinfoware.app.security.onGoogleSignInClicked
 import com.mbinfoware.app.security.signOutSafely
-import com.mbinfoware.app.ui.components.AiAssistantFloatingBubble
 import com.mbinfoware.app.ui.components.AiChatBottomSheet
 import com.mbinfoware.app.ui.components.BlinkitStyleTopHeader
 import com.mbinfoware.app.ui.components.FloatingCartBar
@@ -574,7 +573,9 @@ private fun AuthenticatedStoreHost(
                             onSearchChange = { viewModel.updateSearchQuery(it) },
                             onSearchSubmit = { viewModel.navigateTo(AppPage.SHOP) },
                             onOpenAddressPicker = { viewModel.setAddressSheetOpen(true) },
-                            onNavigate = { page, cat -> viewModel.navigateTo(page, cat) }
+                            onNavigate = { page, cat -> viewModel.navigateTo(page, cat) },
+                            showAiButton = showAiBubble,
+                            onOpenAiChat = { viewModel.setAiChatOpen(true) }
                         )
                     }
                 },
@@ -795,14 +796,6 @@ private fun AuthenticatedStoreHost(
                                 .fillMaxWidth()
                         )
                     }
-
-                    // Floating Gemini AI Assistant Bubble
-                    AiAssistantFloatingBubble(
-                        visible = showAiBubble,
-                        hasFloatingCartAboveBottom = showFloatingCart,
-                        onClick = { viewModel.setAiChatOpen(true) },
-                        modifier = Modifier.align(Alignment.BottomEnd)
-                    )
                 }
             }
         }

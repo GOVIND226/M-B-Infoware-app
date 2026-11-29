@@ -38,6 +38,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
@@ -126,7 +127,9 @@ fun BlinkitStyleTopHeader(
     onSearchChange: (String) -> Unit,
     onSearchSubmit: () -> Unit,
     onOpenAddressPicker: () -> Unit,
-    onNavigate: (AppPage, String?) -> Unit
+    onNavigate: (AppPage, String?) -> Unit,
+    showAiButton: Boolean = false,
+    onOpenAiChat: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val activeAddress = state.primaryAddress
@@ -267,78 +270,115 @@ fun BlinkitStyleTopHeader(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            // Spacious, Easy-to-Tap Search Bar
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = SurfaceSoft,
-                border = BorderStroke(1.dp, BorderHairline),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(50.dp)
+            // Spacious Search Bar + Non-Overlapping Docked "Ask AI" Action
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Row(
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = SurfaceSoft,
+                    border = BorderStroke(1.dp, BorderHairline),
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                        .weight(1f)
+                        .height(50.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.Search,
-                        contentDescription = "Search products",
-                        tint = BrandBlue,
-                        modifier = Modifier.size(21.dp)
-                    )
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                        if (state.searchQuery.isEmpty()) {
-                            Text(
-                                text = "Search printers, ink, chargers...",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = InkMuted,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Search,
+                            contentDescription = "Search products",
+                            tint = BrandBlue,
+                            modifier = Modifier.size(21.dp)
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                            if (state.searchQuery.isEmpty()) {
+                                Text(
+                                    text = if (showAiButton) "Search printers, ink..." else "Search printers, ink, chargers...",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = InkMuted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            BasicTextField(
+                                value = state.searchQuery,
+                                onValueChange = {
+                                    onSearchChange(it)
+                                    if (state.currentPage != AppPage.SHOP && it.isNotBlank()) {
+                                        onSearchSubmit()
+                                    }
+                                },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                keyboardActions = KeyboardActions(onSearch = { onSearchSubmit() }),
+                                textStyle = MaterialTheme.typography.bodyMedium.copy(color = InkPrimary),
+                                cursorBrush = SolidColor(BrandBlue),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("header_search_input")
                             )
                         }
-                        BasicTextField(
-                            value = state.searchQuery,
-                            onValueChange = {
-                                onSearchChange(it)
-                                if (state.currentPage != AppPage.SHOP && it.isNotBlank()) {
-                                    onSearchSubmit()
-                                }
-                            },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                            keyboardActions = KeyboardActions(onSearch = { onSearchSubmit() }),
-                            textStyle = MaterialTheme.typography.bodyMedium.copy(color = InkPrimary),
-                            cursorBrush = SolidColor(BrandBlue),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("header_search_input")
-                        )
+                        if (state.isSearchingProducts) {
+                            CircularProgressIndicator(
+                                color = BrandBlue,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier
+                                    .size(17.dp)
+                                    .testTag("header_search_loading")
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                        }
+                        if (state.searchQuery.isNotEmpty()) {
+                            IconButton(
+                                onClick = { onSearchChange("") },
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .testTag("header_search_clear")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Close,
+                                    contentDescription = "Clear search",
+                                    tint = InkSecondary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
                     }
-                    if (state.isSearchingProducts) {
-                        CircularProgressIndicator(
-                            color = BrandBlue,
-                            strokeWidth = 2.dp,
-                            modifier = Modifier
-                                .size(17.dp)
-                                .testTag("header_search_loading")
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                    }
-                    if (state.searchQuery.isNotEmpty()) {
-                        IconButton(
-                            onClick = { onSearchChange("") },
-                            modifier = Modifier
-                                .size(34.dp)
-                                .testTag("header_search_clear")
+                }
+
+                if (showAiButton) {
+                    Surface(
+                        onClick = onOpenAiChat,
+                        shape = RoundedCornerShape(16.dp),
+                        color = BrandBlue,
+                        shadowElevation = 2.dp,
+                        modifier = Modifier
+                            .height(50.dp)
+                            .testTag("ai_chat_bubble")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Filled.Close,
-                                contentDescription = "Clear search",
-                                tint = InkSecondary,
+                                imageVector = Icons.Filled.AutoAwesome,
+                                contentDescription = "Ask M B Infoware AI Assistant",
+                                tint = Color.White,
                                 modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "Ask AI",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
+                                color = Color.White,
+                                maxLines = 1
                             )
                         }
                     }
