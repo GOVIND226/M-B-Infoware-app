@@ -58,6 +58,13 @@ data class PreparedAiRequest(
 )
 
 /**
+ * Wrapper signaling that failure occurred while lazily constructing the Firebase AI model instance
+ * (prior to opening any network stream).
+ */
+internal class AiModelInitializationException(cause: Throwable) :
+    RuntimeException("Firebase AI model initialization failed", cause)
+
+/**
  * Abstraction over Firebase AI Logic streaming so production uses `Firebase.ai.generativeModel(...)`
  * lazily while JVM unit tests and benchmarks can drive deterministic streaming behavior.
  */
@@ -69,13 +76,19 @@ interface AiModelStreamClient {
 
 class FirebaseAiModelStreamClient(
     override val modelName: String = DEFAULT_MODEL_NAME,
-    private val thinkingLevel: ThinkingLevel = ThinkingLevel.MINIMAL,
+    requestedThinkingLevel: ThinkingLevel = DEFAULT_THINKING_LEVEL,
     private val temperature: Float = 0.35f,
     private val maxOutputTokens: Int = 650,
     private val systemInstructions: String = StoreAiAssistant.SYSTEM_INSTRUCTIONS
 ) : AiModelStreamClient {
 
-    override val thinkingConfigLabel: String = when (thinkingLevel) {
+    /**
+     * Validated thinking level guaranteed to be supported by [modelName].
+     * `gemini-3.8-flash` supports `LOW`, `MEDIUM`, and `HIGH` (rejecting `MINIMAL` with HTTP 400).
+     */
+    val effectiveThinkingLevel: ThinkingLevel = resolveCompatibleThinkingLevel(modelName, requestedThinkingLevel)
+
+    override val thinkingConfigLabel: String = when (effectiveThinkingLevel) {
         ThinkingLevel.MINIMAL -> "level_minimal"
         ThinkingLevel.LOW -> "level_low"
         ThinkingLevel.MEDIUM -> "level_medium"
@@ -93,8 +106,8 @@ class FirebaseAiModelStreamClient(
                 temperature = this@FirebaseAiModelStreamClient.temperature
                 maxOutputTokens = this@FirebaseAiModelStreamClient.maxOutputTokens
                 thinkingConfig = thinkingConfig {
-                    thinkingLevel = this@FirebaseAiModelStreamClient.thinkingLevel
-                    includeThoughts = false
+                    this.thinkingLevel = this@FirebaseAiModelStreamClient.effectiveThinkingLevel
+                    this.includeThoughts = false
                 }
             },
             systemInstruction = content {
@@ -106,14 +119,17 @@ class FirebaseAiModelStreamClient(
     override fun streamContent(turns: List<AiPromptTurn>): Flow<AiStreamChunk> = flow {
         val wasCold = modelInitialized.compareAndSet(false, true)
         val initStart = System.nanoTime()
-        val resolvedModel = model
+        val resolvedModel = try {
+            model
+        } catch (t: Throwable) {
+            if (wasCold) {
+                modelInitialized.set(false)
+            }
+            throw AiModelInitializationException(t)
+        }
         val initMs = if (wasCold) nanosToMillis(initStart, System.nanoTime()) else 0L
 
-        val requestContents: List<Content> = turns.map { turn ->
-            content(if (turn.isUser) "user" else "model") {
-                text(turn.text)
-            }
-        }
+        val requestContents: List<Content> = buildRequestContents(turns)
         var emittedInitMeta = false
         emitAll(
             resolvedModel.generateContentStream(requestContents).mapNotNull { response ->
@@ -146,13 +162,43 @@ class FirebaseAiModelStreamClient(
 
     companion object {
         const val DEFAULT_MODEL_NAME: String = "gemini-3.8-flash"
+        val DEFAULT_THINKING_LEVEL: ThinkingLevel = ThinkingLevel.LOW
+
+        /**
+         * Ensures the configured [ThinkingLevel] is supported by [modelName].
+         * `gemini-3.8-flash` and `gemini-3.7-flash` only accept `LOW`, `MEDIUM`, and `HIGH`
+         * and reject `MINIMAL` with HTTP 400 before generating tokens.
+         */
+        fun resolveCompatibleThinkingLevel(
+            modelName: String,
+            requested: ThinkingLevel
+        ): ThinkingLevel {
+            val normalized = modelName.trim().lowercase(Locale.ROOT)
+            val disallowsMinimal = normalized.startsWith("gemini-3.8-flash") ||
+                normalized.startsWith("gemini-3.7-flash")
+            return if (disallowsMinimal && requested == ThinkingLevel.MINIMAL) {
+                ThinkingLevel.LOW
+            } else {
+                requested
+            }
+        }
+
+        internal fun buildRequestContents(turns: List<AiPromptTurn>): List<Content> =
+            turns
+                .filter { it.text.isNotBlank() }
+                .map { turn ->
+                    content(if (turn.isUser) "user" else "model") {
+                        text(turn.text)
+                    }
+                }
     }
 }
 
 /**
  * Live Firestore-grounded Gemini store assistant powered by Firebase AI Logic (`gemini-3.8-flash`).
  * Uses intent-based grounded context assembly, bounded complete-exchange history, and
- * `ThinkingLevel.MINIMAL` to minimize TTFT and prefill overhead without sacrificing accuracy.
+ * `ThinkingLevel.LOW` (the lowest thinking level supported by `gemini-3.8-flash`) to keep TTFT
+ * low without sacrificing accuracy.
  */
 class StoreAiAssistant(
     private val streamClient: AiModelStreamClient = FirebaseAiModelStreamClient()

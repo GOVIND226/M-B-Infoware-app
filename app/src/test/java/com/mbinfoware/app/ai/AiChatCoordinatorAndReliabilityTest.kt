@@ -92,7 +92,7 @@ class AiChatCoordinatorAndReliabilityTest {
         private val streamFactory: (attemptIndex: Int, turns: List<AiPromptTurn>) -> Flow<AiStreamChunk>
     ) : AiModelStreamClient {
         override val modelName: String = "gemini-3.8-flash"
-        override val thinkingConfigLabel: String = "level_minimal"
+        override val thinkingConfigLabel: String = "level_low"
         val invocations = AtomicInteger(0)
         val recordedTurns = CopyOnWriteArrayList<List<AiPromptTurn>>()
 
@@ -396,7 +396,7 @@ class AiChatCoordinatorAndReliabilityTest {
         advanceUntilIdle()
 
         assertEquals(1, streamClient.invocations.get())
-        assertEquals(AiErrorCategory.APP_CHECK_OR_AUTH, metricsList.last().errorCategory)
+        assertEquals(AiErrorCategory.APP_CHECK_REJECTED, metricsList.last().errorCategory)
     }
 
     @Test
