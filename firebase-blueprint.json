@@ -241,6 +241,106 @@
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
       },
       "required": ["productId", "userId", "authorName", "rating", "comment", "verifiedBuyer", "createdAt", "updatedAt"]
+    },
+    "StorefrontPublishedConfig": {
+      "title": "StorefrontPublishedConfig",
+      "description": "Live versioned storefront Remote Configuration & Server-Driven UI document read by authenticated clients and published atomically by admins.",
+      "type": "object",
+      "properties": {
+        "schemaVersion": { "type": "integer", "description": "Config schema version (currently 1)" },
+        "version": { "type": "integer", "description": "Monotonically increasing published version number starting at 1" },
+        "actionType": { "type": "string", "enum": ["PUBLISH", "ROLLBACK"] },
+        "rolledBackFromVersion": { "type": "integer", "description": "Optional target history version when actionType is ROLLBACK" },
+        "changeSummary": { "type": "string", "description": "Human-readable publish or rollback summary (2-200 chars)" },
+        "publishedByUid": { "type": "string", "description": "Firebase Auth UID of the publishing administrator" },
+        "publishedByEmail": { "type": "string", "description": "Verified email of the publishing administrator" },
+        "theme": { "type": "object", "description": "Validated hex color tokens: primaryHex, secondaryHex, backgroundHex, surfaceHex, textPrimaryHex, textSecondaryHex, accentHex" },
+        "hero": { "type": "object", "description": "Remote homepage hero copy: badgeText, headline, subtitle, primaryCtaLabel, secondaryCtaLabel, supportTitle, supportSubtitle" },
+        "promoBanner": { "type": "object", "description": "Remote promo banner including optional HTTPS imageUrl for Coil loading, title, subtitle, ctaLabel, actionRoute, backgroundHex, textHex" },
+        "featureFlags": { "type": "object", "description": "Remote booleans toggling existing app features and optional maintenance notice" },
+        "homepageSections": { "type": "array", "description": "Ordered unique list of 1-6 homepage section keys" },
+        "publishedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of publication (FieldValue.serverTimestamp())" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Immutable initial server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of latest publication" }
+      },
+      "required": ["schemaVersion", "version", "actionType", "changeSummary", "publishedByUid", "publishedByEmail", "theme", "hero", "promoBanner", "featureFlags", "homepageSections", "publishedAt", "createdAt", "updatedAt"]
+    },
+    "StorefrontDraftConfig": {
+      "title": "StorefrontDraftConfig",
+      "description": "Admin-only staging draft configuration used for editing and local development preview prior to publication.",
+      "type": "object",
+      "properties": {
+        "schemaVersion": { "type": "integer", "description": "Config schema version (currently 1)" },
+        "baseVersion": { "type": "integer", "description": "Published version number from which this draft was branched (0 before first publish)" },
+        "draftNote": { "type": "string", "description": "Optional draft note or summary (0-200 chars)" },
+        "updatedByUid": { "type": "string", "description": "Firebase Auth UID of the admin who last saved the draft" },
+        "updatedByEmail": { "type": "string", "description": "Verified email of the admin who last saved the draft" },
+        "theme": { "type": "object", "description": "Draft theme color hex tokens" },
+        "hero": { "type": "object", "description": "Draft homepage hero copy" },
+        "promoBanner": { "type": "object", "description": "Draft promotional banner with optional HTTPS imageUrl" },
+        "featureFlags": { "type": "object", "description": "Draft feature flag settings" },
+        "homepageSections": { "type": "array", "description": "Ordered unique list of 1-6 homepage section keys" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["schemaVersion", "baseVersion", "draftNote", "updatedByUid", "updatedByEmail", "theme", "hero", "promoBanner", "featureFlags", "homepageSections", "createdAt", "updatedAt"]
+    },
+    "StorefrontConfigHistory": {
+      "title": "StorefrontConfigHistory",
+      "description": "Immutable versioned audit snapshot written atomically alongside every publish or rollback to /app_config/published.",
+      "type": "object",
+      "properties": {
+        "schemaVersion": { "type": "integer", "description": "Config schema version (currently 1)" },
+        "version": { "type": "integer", "description": "Published version number matching document ID v_{version}" },
+        "actionType": { "type": "string", "enum": ["PUBLISH", "ROLLBACK"] },
+        "rolledBackFromVersion": { "type": "integer", "description": "Optional source history version when actionType is ROLLBACK" },
+        "changeSummary": { "type": "string", "description": "Publish or rollback summary (2-200 chars)" },
+        "publishedByUid": { "type": "string", "description": "Publisher Firebase Auth UID" },
+        "publishedByEmail": { "type": "string", "description": "Publisher verified email" },
+        "theme": { "type": "object", "description": "Snapshot of published theme colors" },
+        "hero": { "type": "object", "description": "Snapshot of published hero copy" },
+        "promoBanner": { "type": "object", "description": "Snapshot of published promotional banner" },
+        "featureFlags": { "type": "object", "description": "Snapshot of published feature flags" },
+        "homepageSections": { "type": "array", "description": "Snapshot of published section order" },
+        "publishedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of publication" }
+      },
+      "required": ["schemaVersion", "version", "actionType", "changeSummary", "publishedByUid", "publishedByEmail", "theme", "hero", "promoBanner", "featureFlags", "homepageSections", "publishedAt"]
+    },
+    "StorefrontCampaign": {
+      "title": "StorefrontCampaign",
+      "description": "Time-scheduled promotional campaign with start/end timestamps, priority, promo banner, HTTPS image URL, and optional theme override.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "description": "Campaign display name (2-80 chars)" },
+        "status": { "type": "string", "enum": ["DRAFT", "PUBLISHED", "ARCHIVED"] },
+        "priority": { "type": "integer", "description": "Tie-break priority (1-100, higher wins)" },
+        "startAt": { "type": "string", "format": "date-time", "description": "Campaign start timestamp" },
+        "endAt": { "type": "string", "format": "date-time", "description": "Campaign end timestamp (must be strictly after startAt)" },
+        "bannerEnabled": { "type": "boolean", "description": "Whether this campaign renders a promotional banner" },
+        "bannerEyebrow": { "type": "string", "description": "Short eyebrow tag (0-40 chars)" },
+        "bannerTitle": { "type": "string", "description": "Banner headline (2-90 chars when enabled)" },
+        "bannerSubtitle": { "type": "string", "description": "Banner subtitle (0-180 chars)" },
+        "bannerCtaLabel": { "type": "string", "description": "Banner CTA label (0-30 chars)" },
+        "bannerActionRoute": { "type": "string", "enum": ["NONE", "SHOP_ALL", "SHOP_PRINTERS", "SHOP_TONER", "SHOP_ACCESSORIES", "SERVICE", "CONTACT", "ORDERS"] },
+        "bannerImageUrl": { "type": "string", "description": "Optional HTTPS image URL loaded via Coil (empty string if unused)" },
+        "bannerBackgroundHex": { "type": "string", "description": "Banner background color (#RRGGBB)" },
+        "bannerTextHex": { "type": "string", "description": "Banner text color (#RRGGBB)" },
+        "applyThemeOverride": { "type": "boolean", "description": "Whether this campaign overrides the storefront theme while active" },
+        "themeOverride": { "type": "object", "description": "Optional ThemeConfig hex color override (required when applyThemeOverride is true)" },
+        "updatedByUid": { "type": "string", "description": "Firebase Auth UID of the last editing administrator" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["name", "status", "priority", "startAt", "endAt", "bannerEnabled", "bannerEyebrow", "bannerTitle", "bannerSubtitle", "bannerCtaLabel", "bannerActionRoute", "bannerImageUrl", "bannerBackgroundHex", "bannerTextHex", "applyThemeOverride", "updatedByUid", "createdAt", "updatedAt"]
+    },
+    "UserClockSync": {
+      "title": "UserClockSync",
+      "description": "Lightweight per-user server-timestamp anchor used to compute trustworthy server clock offset for campaign scheduling.",
+      "type": "object",
+      "properties": {
+        "serverTime": { "type": "string", "format": "date-time", "description": "Authoritative Firestore server timestamp (FieldValue.serverTimestamp())" }
+      },
+      "required": ["serverTime"]
     }
   },
   "firestore": {
@@ -279,6 +379,26 @@
     "/users/{userId}/ai_chat_messages/{messageId}": {
       "schema": { "$ref": "#/entities/AiChatMessage" },
       "description": "Owner-isolated persisted Gemini AI chat history."
+    },
+    "/users/{userId}/meta/{metaId}": {
+      "schema": { "$ref": "#/entities/UserClockSync" },
+      "description": "Owner-isolated server clock calibration anchor (metaId == 'clock_sync') for trustworthy campaign scheduling."
+    },
+    "/app_config/published": {
+      "schema": { "$ref": "#/entities/StorefrontPublishedConfig" },
+      "description": "Live versioned storefront Remote Configuration readable by authenticated users and published atomically by admins."
+    },
+    "/app_config/draft": {
+      "schema": { "$ref": "#/entities/StorefrontDraftConfig" },
+      "description": "Admin-only draft Remote Configuration for staging and local preview before publishing."
+    },
+    "/app_config/published/history/{versionId}": {
+      "schema": { "$ref": "#/entities/StorefrontConfigHistory" },
+      "description": "Immutable versioned publishing and rollback audit log keyed by v_{version}."
+    },
+    "/app_config/published/campaigns/{campaignId}": {
+      "schema": { "$ref": "#/entities/StorefrontCampaign" },
+      "description": "Scheduled storefront campaigns; customers read PUBLISHED campaigns only, admins manage full lifecycle."
     },
     "/orders/{orderId}": {
       "schema": { "$ref": "#/entities/OrderRecord" },

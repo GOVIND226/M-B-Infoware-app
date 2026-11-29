@@ -114,6 +114,11 @@ test("01. Unauthenticated requests are denied across all collections and subcoll
   await assertFails(unauthDb.collection("users").doc(ALICE_UID).collection("wishlist").get());
   await assertFails(unauthDb.collection("users").doc(ALICE_UID).collection("security_logs").get());
   await assertFails(unauthDb.collection("users").doc(ALICE_UID).collection("ai_chat_messages").get());
+  await assertFails(unauthDb.collection("users").doc(ALICE_UID).collection("meta").doc("clock_sync").get());
+  await assertFails(unauthDb.collection("app_config").doc("published").get());
+  await assertFails(unauthDb.collection("app_config").doc("draft").get());
+  await assertFails(unauthDb.collection("app_config").doc("published").collection("history").get());
+  await assertFails(unauthDb.collection("app_config").doc("published").collection("campaigns").where("status", "==", "PUBLISHED").get());
   await assertFails(unauthDb.collection("orders").where("userId", "==", ALICE_UID).get());
   await assertFails(unauthDb.collection("service_tickets").where("userId", "==", ALICE_UID).get());
   await assertFails(unauthDb.collection("quotes").where("userId", "==", ALICE_UID).get());
@@ -781,4 +786,658 @@ test("15. AI Chat Messages: owner create/list/delete succeeds; updates, invalid 
   await assertSucceeds(aliceChat(aliceDb).doc("u_msg001").delete());
   await assertSucceeds(aliceChat(aliceDb).doc("a_msg002").delete());
 });
+
+// --- REMOTE CONFIG & SERVER-DRIVEN UI HELPERS ---
+
+function makeTheme(overrides = {}) {
+  return {
+    primaryHex: "#2563EB",
+    secondaryHex: "#16A34A",
+    backgroundHex: "#F6F8FC",
+    surfaceHex: "#FFFFFF",
+    textPrimaryHex: "#0F172A",
+    textSecondaryHex: "#475569",
+    accentHex: "#1D4ED8",
+    ...overrides,
+  };
+}
+
+function makeHero(overrides = {}) {
+  return {
+    badgeText: "Trusted Since 1995 • Surendranagar",
+    headline: "Printers, Ink & Repair\nMade Simple.",
+    subtitle: "Genuine HP & Canon printers, toner refills, and doorstep repair delivered fast.",
+    primaryCtaLabel: "Shop Now",
+    secondaryCtaLabel: "Book Repair",
+    supportTitle: "Need help ordering?",
+    supportSubtitle: "Speak directly with our Mega Mall showroom team.",
+    ...overrides,
+  };
+}
+
+function makePromoBanner(overrides = {}) {
+  return {
+    enabled: true,
+    eyebrow: "FESTIVE OFFER",
+    title: "Up to 20% Off Wireless Tank Printers",
+    subtitle: "Free doorstep delivery across Surendranagar on orders above ₹5,000.",
+    ctaLabel: "Explore Deals",
+    actionRoute: "SHOP_PRINTERS",
+    imageUrl: "https://cdn.mbinfoware.com/banners/festive-printers-2026.webp",
+    backgroundHex: "#1D4ED8",
+    textHex: "#FFFFFF",
+    ...overrides,
+  };
+}
+
+function makeFeatureFlags(overrides = {}) {
+  return {
+    aiAssistantEnabled: true,
+    serviceRepairEnabled: true,
+    quoteRequestsEnabled: true,
+    productReviewsEnabled: true,
+    wishlistEnabled: true,
+    promoBannerEnabled: true,
+    maintenanceBannerEnabled: false,
+    maintenanceBannerText: "",
+    ...overrides,
+  };
+}
+
+function makeCoreConfig(overrides = {}) {
+  return {
+    schemaVersion: 1,
+    theme: makeTheme(),
+    hero: makeHero(),
+    promoBanner: makePromoBanner(),
+    featureFlags: makeFeatureFlags(),
+    homepageSections: [
+      "PROMO_BANNER",
+      "WELCOME_HERO",
+      "CATEGORIES",
+      "FEATURED_PRODUCTS",
+      "SUPPORT_CARD",
+      "FOOTER",
+    ],
+    ...overrides,
+  };
+}
+
+function makePublishedAndHistory(version, adminUid, adminEmail, overrides = {}, createdAt = pastTime(8000)) {
+  const publishedAt = overrides.publishedAt ?? pastTime(2000);
+  const core = makeCoreConfig(overrides.core || {});
+  const base = {
+    ...core,
+    version,
+    actionType: overrides.actionType ?? "PUBLISH",
+    changeSummary: overrides.changeSummary ?? `Publish storefront config v${version}`,
+    publishedByUid: overrides.publishedByUid ?? adminUid,
+    publishedByEmail: overrides.publishedByEmail ?? adminEmail,
+    publishedAt,
+  };
+  if (overrides.rolledBackFromVersion !== undefined) {
+    base.rolledBackFromVersion = overrides.rolledBackFromVersion;
+  }
+  const publishedDoc = {
+    ...base,
+    createdAt,
+    updatedAt: publishedAt,
+    ...(overrides.publishedExtra || {}),
+  };
+  const historyDoc = {
+    ...base,
+    ...(overrides.historyExtra || {}),
+  };
+  return { publishedDoc, historyDoc };
+}
+
+async function commitPublishBatch(db, version, adminUid, adminEmail, overrides = {}, createdAt = pastTime(8000), isUpdate = false) {
+  const { publishedDoc, historyDoc } = makePublishedAndHistory(version, adminUid, adminEmail, overrides, createdAt);
+  const batch = db.batch();
+  const pubRef = db.collection("app_config").doc("published");
+  const histRef = pubRef.collection("history").doc(`v_${version}`);
+  if (isUpdate) {
+    batch.set(pubRef, publishedDoc);
+  } else {
+    batch.set(pubRef, publishedDoc);
+  }
+  batch.set(histRef, historyDoc);
+  return batch.commit();
+}
+
+function makeDraftConfig(adminUid, adminEmail, overrides = {}) {
+  const now = pastTime(4000);
+  return {
+    ...makeCoreConfig(overrides.core || {}),
+    baseVersion: overrides.baseVersion ?? 0,
+    draftNote: overrides.draftNote ?? "Testing Diwali blue-gold palette",
+    updatedByUid: overrides.updatedByUid ?? adminUid,
+    updatedByEmail: overrides.updatedByEmail ?? adminEmail,
+    createdAt: overrides.createdAt ?? now,
+    updatedAt: overrides.updatedAt ?? now,
+    ...(overrides.extra || {}),
+  };
+}
+
+function makeCampaign(adminUid, overrides = {}) {
+  const now = pastTime(4000);
+  return {
+    name: "Diwali Printer Festival",
+    status: "PUBLISHED",
+    priority: 50,
+    startAt: new Date("2026-10-20T00:00:00.000Z"),
+    endAt: new Date("2026-11-15T23:59:59.000Z"),
+    bannerEnabled: true,
+    bannerEyebrow: "DIWALI SPECIAL",
+    bannerTitle: "Festive Ink & Printer Combo Sale",
+    bannerSubtitle: "Save up to ₹2,500 on Canon & HP tank printers.",
+    bannerCtaLabel: "Shop Festive",
+    bannerActionRoute: "SHOP_PRINTERS",
+    bannerImageUrl: "https://cdn.mbinfoware.com/campaigns/diwali-2026.jpg",
+    bannerBackgroundHex: "#9A3412",
+    bannerTextHex: "#FFFBEB",
+    applyThemeOverride: false,
+    updatedByUid: adminUid,
+    createdAt: now,
+    updatedAt: now,
+    ...overrides,
+  };
+}
+
+// 16. Remote Config Access Control: Admin vs Secondary Admin vs Customer vs Spoofed Admin
+test("16. Remote Config RBAC: admins publish & manage drafts; customers read published only; spoofed/unauthorized writes fail", async () => {
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true }).firestore();
+  const spoofDb = testEnv.authenticatedContext("spoof_uid", { email: ADMIN_EMAIL, email_verified: false }).firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@example.com", email_verified: true }).firestore();
+  const staffUid = "staff_admin_01";
+  const staffDb = testEnv.authenticatedContext(staffUid, { email: "staff@mbinfoware.com", email_verified: true }).firestore();
+
+  const initialCreated = pastTime(10000);
+
+  // Regular customer and unverified spoof admin cannot publish v1
+  await assertFails(commitPublishBatch(aliceDb, 1, ALICE_UID, "alice@example.com", {}, initialCreated));
+  await assertFails(commitPublishBatch(spoofDb, 1, "spoof_uid", ADMIN_EMAIL, {}, initialCreated));
+  await assertFails(aliceDb.collection("app_config").doc("draft").set(makeDraftConfig(ALICE_UID, "alice@example.com")));
+  await assertFails(spoofDb.collection("app_config").doc("draft").set(makeDraftConfig("spoof_uid", ADMIN_EMAIL)));
+
+  // Verified bootstrap admin publishes v1 atomically with history/v_1
+  await assertSucceeds(commitPublishBatch(adminDb, 1, ADMIN_UID, ADMIN_EMAIL, {}, initialCreated));
+  await assertSucceeds(adminDb.collection("app_config").doc("draft").set(makeDraftConfig(ADMIN_UID, ADMIN_EMAIL, { baseVersion: 1 })));
+
+  // Customer CAN read /app_config/published, CANNOT list /app_config, CANNOT read draft or history
+  const pubSnap = await assertSucceeds(aliceDb.collection("app_config").doc("published").get());
+  assert.equal(pubSnap.data().version, 1);
+  await assertFails(aliceDb.collection("app_config").get());
+  await assertFails(aliceDb.collection("app_config").doc("draft").get());
+  await assertFails(aliceDb.collection("app_config").doc("published").collection("history").doc("v_1").get());
+  await assertFails(aliceDb.collection("app_config").doc("published").collection("history").get());
+
+  // Register secondary staff admin in /admins/{uid} -> can read draft/history and publish v2
+  await assertSucceeds(
+    adminDb.collection("admins").doc(staffUid).set({
+      email: "staff@mbinfoware.com",
+      displayName: "Store Manager",
+      createdAt: pastTime(5000),
+    })
+  );
+  await assertSucceeds(staffDb.collection("app_config").doc("draft").get());
+  await assertSucceeds(staffDb.collection("app_config").doc("published").collection("history").doc("v_1").get());
+  await assertSucceeds(
+    commitPublishBatch(
+      staffDb,
+      2,
+      staffUid,
+      "staff@mbinfoware.com",
+      { changeSummary: "Staff admin promo refresh", publishedAt: pastTime(1000) },
+      initialCreated,
+      true
+    )
+  );
+});
+
+// 17. Monotonic Versioning, Atomic History Sync, & Immutability
+test("17. Remote Config Versioning: monotonic v1->v2->v3, atomic history required, skipping/orphans/history tampering rejected", async () => {
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true }).firestore();
+  const createdAt = pastTime(15000);
+  const pubRef = adminDb.collection("app_config").doc("published");
+  const histCol = pubRef.collection("history");
+
+  // Initial publish MUST start at version 1 (v2 or v0 rejected)
+  await assertFails(commitPublishBatch(adminDb, 2, ADMIN_UID, ADMIN_EMAIL, {}, createdAt));
+  await assertFails(commitPublishBatch(adminDb, 0, ADMIN_UID, ADMIN_EMAIL, {}, createdAt));
+
+  // Publishing WITHOUT atomic history/v_1 doc rejected
+  const { publishedDoc: pubV1, historyDoc: histV1 } = makePublishedAndHistory(1, ADMIN_UID, ADMIN_EMAIL, {}, createdAt);
+  await assertFails(pubRef.set(pubV1));
+
+  // Writing orphan history/v_1 WITHOUT published doc rejected
+  await assertFails(histCol.doc("v_1").set(histV1));
+
+  // Spoofing another publisher UID rejected
+  await assertFails(
+    commitPublishBatch(adminDb, 1, ALICE_UID, ADMIN_EMAIL, {}, createdAt)
+  );
+
+  // Valid atomic publish v1 succeeds
+  await assertSucceeds(commitPublishBatch(adminDb, 1, ADMIN_UID, ADMIN_EMAIL, {}, createdAt));
+
+  // Skipping version v1 -> v3 rejected
+  await assertFails(commitPublishBatch(adminDb, 3, ADMIN_UID, ADMIN_EMAIL, { publishedAt: pastTime(2000) }, createdAt, true));
+
+  // Re-publishing same version v1 -> v1 rejected
+  await assertFails(commitPublishBatch(adminDb, 1, ADMIN_UID, ADMIN_EMAIL, { publishedAt: pastTime(2000) }, createdAt, true));
+
+  // Mismatched theme between published v2 and history/v_2 rejected
+  {
+    const { publishedDoc, historyDoc } = makePublishedAndHistory(2, ADMIN_UID, ADMIN_EMAIL, { publishedAt: pastTime(1500) }, createdAt);
+    historyDoc.theme = makeTheme({ primaryHex: "#DC2626" });
+    const badBatch = adminDb.batch();
+    badBatch.set(pubRef, publishedDoc);
+    badBatch.set(histCol.doc("v_2"), historyDoc);
+    await assertFails(badBatch.commit());
+  }
+
+  // Tampering with immutable createdAt during v2 update rejected
+  await assertFails(
+    commitPublishBatch(adminDb, 2, ADMIN_UID, ADMIN_EMAIL, { publishedAt: pastTime(1000) }, pastTime(5000), true)
+  );
+
+  // Valid atomic v2 and v3 succeed
+  await assertSucceeds(
+    commitPublishBatch(
+      adminDb,
+      2,
+      ADMIN_UID,
+      ADMIN_EMAIL,
+      { core: { theme: makeTheme({ primaryHex: "#0F766E" }) }, publishedAt: pastTime(1500) },
+      createdAt,
+      true
+    )
+  );
+  await assertSucceeds(
+    commitPublishBatch(
+      adminDb,
+      3,
+      ADMIN_UID,
+      ADMIN_EMAIL,
+      { core: { theme: makeTheme({ primaryHex: "#7C3AED" }) }, publishedAt: pastTime(500) },
+      createdAt,
+      true
+    )
+  );
+
+  // Decrementing version v3 -> v2 rejected
+  await assertFails(
+    commitPublishBatch(adminDb, 2, ADMIN_UID, ADMIN_EMAIL, { publishedAt: pastTime(200) }, createdAt, true)
+  );
+
+  // Published config cannot be deleted; history snapshots are strictly immutable (no update/delete)
+  await assertFails(pubRef.delete());
+  await assertFails(histCol.doc("v_1").update({ changeSummary: "Rewritten history" }));
+  await assertFails(histCol.doc("v_1").delete());
+
+  // Bootstrap admin can list full publishing history (v1, v2, v3)
+  const histSnap = await assertSucceeds(histCol.get());
+  assert.equal(histSnap.size, 3);
+});
+
+// 18. Draft Staging Lifecycle & Draft-to-Publish Promotion
+test("18. Remote Config Drafts: admin create/update/delete draft works; shadow keys and UID spoofing fail", async () => {
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true }).firestore();
+  const draftRef = adminDb.collection("app_config").doc("draft");
+  const created = pastTime(9000);
+
+  // Shadow key, negative baseVersion, future timestamp, and spoofed UID rejected
+  await assertFails(draftRef.set(makeDraftConfig(ADMIN_UID, ADMIN_EMAIL, { extra: { ghostField: true } })));
+  await assertFails(draftRef.set(makeDraftConfig(ADMIN_UID, ADMIN_EMAIL, { baseVersion: -1 })));
+  await assertFails(draftRef.set(makeDraftConfig(ADMIN_UID, ADMIN_EMAIL, { updatedAt: new Date(Date.now() + 60000) })));
+  await assertFails(draftRef.set(makeDraftConfig(ALICE_UID, ADMIN_EMAIL)));
+
+  // Valid create + repeated updates + delete succeed
+  await assertSucceeds(draftRef.set(makeDraftConfig(ADMIN_UID, ADMIN_EMAIL, { createdAt: created, updatedAt: created })));
+  await assertSucceeds(
+    draftRef.update({
+      draftNote: "Updated draft headline before preview",
+      hero: makeHero({ headline: "Monsoon Printer Mega Sale" }),
+      updatedByUid: ADMIN_UID,
+      updatedAt: pastTime(1000),
+    })
+  );
+  // Cannot alter immutable createdAt on draft update
+  await assertFails(
+    draftRef.update({
+      draftNote: "Tamper createdAt",
+      createdAt: pastTime(500),
+      updatedAt: pastTime(500),
+    })
+  );
+  await assertSucceeds(draftRef.delete());
+});
+
+// 19. One-Click Rollback Permissions, Monotonic Versioning & Historical Authenticity
+test("19. One-Click Rollback: verified rollback to v1 creates monotonic v3 with authentic snapshot; fake/tampered rollbacks fail", async () => {
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true }).firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@example.com", email_verified: true }).firestore();
+  const createdAt = pastTime(15000);
+
+  const v1Core = makeCoreConfig({
+    theme: makeTheme({ primaryHex: "#2563EB" }),
+    homepageSections: ["PROMO_BANNER", "WELCOME_HERO", "CATEGORIES", "FEATURED_PRODUCTS", "SUPPORT_CARD", "FOOTER"],
+  });
+  const v2Core = makeCoreConfig({
+    theme: makeTheme({ primaryHex: "#B45309", accentHex: "#D97706" }),
+    homepageSections: ["WELCOME_HERO", "PROMO_BANNER", "FEATURED_PRODUCTS", "CATEGORIES", "SUPPORT_CARD", "FOOTER"],
+  });
+
+  // Publish v1 and v2
+  await assertSucceeds(commitPublishBatch(adminDb, 1, ADMIN_UID, ADMIN_EMAIL, { core: v1Core, publishedAt: pastTime(9000) }, createdAt));
+  await assertSucceeds(commitPublishBatch(adminDb, 2, ADMIN_UID, ADMIN_EMAIL, { core: v2Core, publishedAt: pastTime(5000) }, createdAt, true));
+
+  // Non-admin cannot execute rollback
+  await assertFails(
+    commitPublishBatch(
+      aliceDb,
+      3,
+      ALICE_UID,
+      "alice@example.com",
+      { actionType: "ROLLBACK", rolledBackFromVersion: 1, core: v1Core, changeSummary: "Unauthorized rollback", publishedAt: pastTime(2000) },
+      createdAt,
+      true
+    )
+  );
+
+  // Rollback missing rolledBackFromVersion rejected
+  await assertFails(
+    commitPublishBatch(
+      adminDb,
+      3,
+      ADMIN_UID,
+      ADMIN_EMAIL,
+      { actionType: "ROLLBACK", core: v1Core, changeSummary: "Missing target", publishedAt: pastTime(2000) },
+      createdAt,
+      true
+    )
+  );
+
+  // PUBLISH illegally supplying rolledBackFromVersion rejected
+  await assertFails(
+    commitPublishBatch(
+      adminDb,
+      3,
+      ADMIN_UID,
+      ADMIN_EMAIL,
+      { actionType: "PUBLISH", rolledBackFromVersion: 1, core: v1Core, changeSummary: "Conflicting flags", publishedAt: pastTime(2000) },
+      createdAt,
+      true
+    )
+  );
+
+  // Rollback targeting non-existent or >= current version rejected
+  await assertFails(
+    commitPublishBatch(
+      adminDb,
+      3,
+      ADMIN_UID,
+      ADMIN_EMAIL,
+      { actionType: "ROLLBACK", rolledBackFromVersion: 3, core: v1Core, changeSummary: "Self rollback", publishedAt: pastTime(2000) },
+      createdAt,
+      true
+    )
+  );
+  await assertFails(
+    commitPublishBatch(
+      adminDb,
+      3,
+      ADMIN_UID,
+      ADMIN_EMAIL,
+      { actionType: "ROLLBACK", rolledBackFromVersion: 99, core: v1Core, changeSummary: "Ghost version", publishedAt: pastTime(2000) },
+      createdAt,
+      true
+    )
+  );
+
+  // Tampered rollback claiming v1 while injecting modified colors that don't match history/v_1 rejected!
+  await assertFails(
+    commitPublishBatch(
+      adminDb,
+      3,
+      ADMIN_UID,
+      ADMIN_EMAIL,
+      {
+        actionType: "ROLLBACK",
+        rolledBackFromVersion: 1,
+        core: { ...v1Core, theme: makeTheme({ primaryHex: "#EC4899" }) },
+        changeSummary: "Tampered rollback payload",
+        publishedAt: pastTime(2000),
+      },
+      createdAt,
+      true
+    )
+  );
+
+  // Authentic atomic one-click rollback to v1 -> published as monotonic v3 succeeds!
+  await assertSucceeds(
+    commitPublishBatch(
+      adminDb,
+      3,
+      ADMIN_UID,
+      ADMIN_EMAIL,
+      {
+        actionType: "ROLLBACK",
+        rolledBackFromVersion: 1,
+        core: v1Core,
+        changeSummary: "Rollback to v1 Royal Blue theme",
+        publishedAt: pastTime(1500),
+      },
+      createdAt,
+      true
+    )
+  );
+
+  // Subsequent normal PUBLISH (v4, removing rolledBackFromVersion) succeeds cleanly
+  await assertSucceeds(
+    commitPublishBatch(
+      adminDb,
+      4,
+      ADMIN_UID,
+      ADMIN_EMAIL,
+      {
+        actionType: "PUBLISH",
+        core: v2Core,
+        changeSummary: "Re-launch refined festive theme",
+        publishedAt: pastTime(500),
+      },
+      createdAt,
+      true
+    )
+  );
+});
+
+// 20. Malformed Configs: Invalid Theme Colors, Coil Banner URLs, Feature Flags & Homepage Sections
+test("20. Config Validation: invalid hex colors, non-HTTPS banner URLs, duplicate/unknown sections, and malformed flags are rejected", async () => {
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true }).firestore();
+  const draftRef = adminDb.collection("app_config").doc("draft");
+
+  // Invalid theme hex colors
+  await assertFails(draftRef.set(makeDraftConfig(ADMIN_UID, ADMIN_EMAIL, { core: { theme: makeTheme({ primaryHex: "blue" }) } })));
+  await assertFails(draftRef.set(makeDraftConfig(ADMIN_UID, ADMIN_EMAIL, { core: { theme: makeTheme({ primaryHex: "#12345" }) } })));
+  await assertFails(draftRef.set(makeDraftConfig(ADMIN_UID, ADMIN_EMAIL, { core: { theme: makeTheme({ accentHex: "#ZZZZZZ" }) } })));
+  await assertFails(draftRef.set(makeDraftConfig(ADMIN_UID, ADMIN_EMAIL, { core: { theme: makeTheme({ secondaryHex: "16A34A" }) } })));
+  // Identical background and primary text color (unreadable UI guard)
+  await assertFails(
+    draftRef.set(makeDraftConfig(ADMIN_UID, ADMIN_EMAIL, { core: { theme: makeTheme({ backgroundHex: "#FFFFFF", textPrimaryHex: "#FFFFFF" }) } }))
+  );
+  // Shadow field or missing required key inside nested theme map rejected
+  await assertFails(
+    draftRef.set(makeDraftConfig(ADMIN_UID, ADMIN_EMAIL, { core: { theme: makeTheme({ shadowHex: "#000000" }) } }))
+  );
+  {
+    const incompleteTheme = makeTheme();
+    delete incompleteTheme.accentHex;
+    await assertFails(
+      draftRef.set(makeDraftConfig(ADMIN_UID, ADMIN_EMAIL, { core: { theme: incompleteTheme } }))
+    );
+  }
+
+  // Invalid Coil remote banner image URLs (only empty string or valid https:// allowed)
+  await assertFails(
+    draftRef.set(makeDraftConfig(ADMIN_UID, ADMIN_EMAIL, { core: { promoBanner: makePromoBanner({ imageUrl: "http://cdn.example.com/banner.jpg" }) } }))
+  );
+  await assertFails(
+    draftRef.set(makeDraftConfig(ADMIN_UID, ADMIN_EMAIL, { core: { promoBanner: makePromoBanner({ imageUrl: "javascript:alert(1)" }) } }))
+  );
+  await assertFails(
+    draftRef.set(makeDraftConfig(ADMIN_UID, ADMIN_EMAIL, { core: { promoBanner: makePromoBanner({ imageUrl: "https://cdn.example.com/has spaces.png" }) } }))
+  );
+
+  // Invalid promo banner fields (enabled with empty title, identical bg/text, unknown route)
+  await assertFails(
+    draftRef.set(makeDraftConfig(ADMIN_UID, ADMIN_EMAIL, { core: { promoBanner: makePromoBanner({ enabled: true, title: "" }) } }))
+  );
+  await assertFails(
+    draftRef.set(makeDraftConfig(ADMIN_UID, ADMIN_EMAIL, { core: { promoBanner: makePromoBanner({ backgroundHex: "#111111", textHex: "#111111" }) } }))
+  );
+  await assertFails(
+    draftRef.set(makeDraftConfig(ADMIN_UID, ADMIN_EMAIL, { core: { promoBanner: makePromoBanner({ actionRoute: "EXTERNAL_WEBVIEW" }) } }))
+  );
+
+  // Invalid feature flags (maintenance enabled without message text)
+  await assertFails(
+    draftRef.set(
+      makeDraftConfig(ADMIN_UID, ADMIN_EMAIL, {
+        core: { featureFlags: makeFeatureFlags({ maintenanceBannerEnabled: true, maintenanceBannerText: "Hi" }) },
+      })
+    )
+  );
+
+  // Invalid homepageSections (empty, unknown key, duplicate key)
+  await assertFails(draftRef.set(makeDraftConfig(ADMIN_UID, ADMIN_EMAIL, { core: { homepageSections: [] } })));
+  await assertFails(draftRef.set(makeDraftConfig(ADMIN_UID, ADMIN_EMAIL, { core: { homepageSections: ["WELCOME_HERO", "UNKNOWN_BLOCK"] } })));
+  await assertFails(draftRef.set(makeDraftConfig(ADMIN_UID, ADMIN_EMAIL, { core: { homepageSections: ["WELCOME_HERO", "WELCOME_HERO"] } })));
+
+  // Valid draft with empty imageUrl and reordered subset of sections succeeds
+  await assertSucceeds(
+    draftRef.set(
+      makeDraftConfig(ADMIN_UID, ADMIN_EMAIL, {
+        core: {
+          promoBanner: makePromoBanner({ imageUrl: "" }),
+          homepageSections: ["WELCOME_HERO", "FEATURED_PRODUCTS", "CATEGORIES", "FOOTER"],
+        },
+      })
+    )
+  );
+});
+
+// 21. Scheduled Campaigns: Date Validation, Theme Overrides, & Status Isolation
+test("21. Scheduled Campaigns: invalid dates/URLs/overrides fail; customers query PUBLISHED only; admins manage full lifecycle", async () => {
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true }).firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@example.com", email_verified: true }).firestore();
+  const campaignsCol = (db) => db.collection("app_config").doc("published").collection("campaigns");
+
+  // Regular customer cannot create campaigns
+  await assertFails(campaignsCol(aliceDb).doc("camp_unauth").set(makeCampaign(ALICE_UID)));
+
+  // Invalid campaign dates: endAt == startAt, endAt < startAt, out-of-range dates
+  const t1 = new Date("2026-12-01T00:00:00.000Z");
+  await assertFails(campaignsCol(adminDb).doc("bad_same").set(makeCampaign(ADMIN_UID, { startAt: t1, endAt: t1 })));
+  await assertFails(
+    campaignsCol(adminDb).doc("bad_order").set(
+      makeCampaign(ADMIN_UID, { startAt: new Date("2026-12-10T00:00:00.000Z"), endAt: new Date("2026-12-01T00:00:00.000Z") })
+    )
+  );
+  await assertFails(
+    campaignsCol(adminDb).doc("bad_old").set(
+      makeCampaign(ADMIN_UID, { startAt: new Date("2020-01-01T00:00:00.000Z"), endAt: new Date("2026-12-01T00:00:00.000Z") })
+    )
+  );
+  await assertFails(
+    campaignsCol(adminDb).doc("bad_far").set(
+      makeCampaign(ADMIN_UID, { startAt: new Date("2026-12-01T00:00:00.000Z"), endAt: new Date("2040-01-01T00:00:00.000Z") })
+    )
+  );
+
+  // Invalid priority, invalid status, non-HTTPS banner image URL, mismatched themeOverride flag
+  await assertFails(campaignsCol(adminDb).doc("bad_prio").set(makeCampaign(ADMIN_UID, { priority: 0 })));
+  await assertFails(campaignsCol(adminDb).doc("bad_prio2").set(makeCampaign(ADMIN_UID, { priority: 101 })));
+  await assertFails(campaignsCol(adminDb).doc("bad_status").set(makeCampaign(ADMIN_UID, { status: "LIVE" })));
+  await assertFails(
+    campaignsCol(adminDb).doc("bad_url").set(makeCampaign(ADMIN_UID, { bannerImageUrl: "http://insecure.example.com/a.png" }))
+  );
+  await assertFails(
+    campaignsCol(adminDb).doc("missing_override").set(makeCampaign(ADMIN_UID, { applyThemeOverride: true }))
+  );
+  await assertFails(
+    campaignsCol(adminDb).doc("extra_override").set(makeCampaign(ADMIN_UID, { applyThemeOverride: false, themeOverride: makeTheme() }))
+  );
+  await assertFails(
+    campaignsCol(adminDb).doc("bad_override_hex").set(
+      makeCampaign(ADMIN_UID, { applyThemeOverride: true, themeOverride: makeTheme({ primaryHex: "#BAD" }) })
+    )
+  );
+
+  // Valid PUBLISHED campaign with themeOverride + valid DRAFT campaign succeed
+  await assertSucceeds(
+    campaignsCol(adminDb).doc("camp_diwali").set(
+      makeCampaign(ADMIN_UID, {
+        status: "PUBLISHED",
+        applyThemeOverride: true,
+        themeOverride: makeTheme({ primaryHex: "#B45309", accentHex: "#D97706" }),
+      })
+    )
+  );
+  await assertSucceeds(
+    campaignsCol(adminDb).doc("camp_newyear_draft").set(
+      makeCampaign(ADMIN_UID, {
+        name: "New Year Preview Draft",
+        status: "DRAFT",
+        startAt: new Date("2026-12-28T00:00:00.000Z"),
+        endAt: new Date("2027-01-05T23:59:59.000Z"),
+      })
+    )
+  );
+
+  // Customer reads PUBLISHED campaigns via filtered query, but CANNOT read DRAFT or run unfiltered list
+  const pubCampaigns = await assertSucceeds(campaignsCol(aliceDb).where("status", "==", "PUBLISHED").get());
+  assert.equal(pubCampaigns.size, 1);
+  await assertFails(campaignsCol(aliceDb).get());
+  await assertFails(campaignsCol(aliceDb).doc("camp_newyear_draft").get());
+
+  // Admin can list all campaigns, update status, and delete
+  const allCampaigns = await assertSucceeds(campaignsCol(adminDb).get());
+  assert.equal(allCampaigns.size, 2);
+  await assertSucceeds(
+    campaignsCol(adminDb).doc("camp_newyear_draft").update({
+      status: "PUBLISHED",
+      updatedByUid: ADMIN_UID,
+      updatedAt: pastTime(500),
+    })
+  );
+  await assertSucceeds(campaignsCol(adminDb).doc("camp_newyear_draft").delete());
+});
+
+// 22. Server Clock Sync Anchor (/users/{userId}/meta/clock_sync)
+test("22. Server Clock Sync Anchor: owner updates valid serverTime; future timestamps, extra fields, wrong IDs, and cross-user access fail", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const aliceMeta = (db) => db.collection("users").doc(ALICE_UID).collection("meta");
+
+  // Reject wrong doc ID, extra fields, and future serverTime
+  await assertFails(aliceMeta(aliceDb).doc("other_meta").set({ serverTime: pastTime(1000) }));
+  await assertFails(aliceMeta(aliceDb).doc("clock_sync").set({ serverTime: pastTime(1000), offsetOverride: 99999 }));
+  await assertFails(aliceMeta(aliceDb).doc("clock_sync").set({ serverTime: new Date(Date.now() + 60000) }));
+
+  // Owner create, update, get succeed; list denied
+  await assertSucceeds(aliceMeta(aliceDb).doc("clock_sync").set({ serverTime: pastTime(2000) }));
+  await assertSucceeds(aliceMeta(aliceDb).doc("clock_sync").update({ serverTime: pastTime(500) }));
+  await assertSucceeds(aliceMeta(aliceDb).doc("clock_sync").get());
+  await assertFails(aliceMeta(aliceDb).get());
+
+  // Cross-user access denied
+  await assertFails(aliceMeta(bobDb).doc("clock_sync").get());
+  await assertFails(aliceMeta(bobDb).doc("clock_sync").set({ serverTime: pastTime(500) }));
+
+  // Owner cleanup succeeds
+  await assertSucceeds(aliceMeta(aliceDb).doc("clock_sync").delete());
+});
+
 

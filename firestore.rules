@@ -232,6 +232,215 @@ service cloud.firestore {
              isValidTimestamp(data.updatedAt);
     }
 
+    // --- REMOTE CONFIGURATION & SERVER-DRIVEN UI VALIDATORS ---
+
+    function isValidHexColor(val) {
+      return val is string && val.size() == 7 && val.matches('^#[0-9A-Fa-f]{6}$');
+    }
+
+    function isValidOptionalHttpsUrl(val) {
+      return val is string && (
+        val == '' ||
+        (val.size() >= 12 && val.size() <= 500 && val.matches('^https://[A-Za-z0-9\\-._~:/?#\\[\\]@!$&()*+,;=%]+$'))
+      );
+    }
+
+    function isValidBannerActionRoute(route) {
+      return route is string && route in [
+        'NONE', 'SHOP_ALL', 'SHOP_PRINTERS', 'SHOP_TONER',
+        'SHOP_ACCESSORIES', 'SERVICE', 'CONTACT', 'ORDERS'
+      ];
+    }
+
+    function isValidThemeConfig(theme) {
+      return theme is map &&
+             theme.size() == 7 &&
+             isValidHexColor(theme.primaryHex) &&
+             isValidHexColor(theme.secondaryHex) &&
+             isValidHexColor(theme.backgroundHex) &&
+             isValidHexColor(theme.surfaceHex) &&
+             isValidHexColor(theme.textPrimaryHex) &&
+             isValidHexColor(theme.textSecondaryHex) &&
+             isValidHexColor(theme.accentHex) &&
+             theme.backgroundHex != theme.textPrimaryHex &&
+             theme.surfaceHex != theme.textPrimaryHex;
+    }
+
+    function isValidHeroConfig(hero) {
+      return hero is map &&
+             hero.size() == 7 &&
+             hero.badgeText is string && hero.badgeText.size() >= 1 && hero.badgeText.size() <= 60 &&
+             hero.headline is string && hero.headline.size() >= 2 && hero.headline.size() <= 90 &&
+             hero.subtitle is string && hero.subtitle.size() >= 4 && hero.subtitle.size() <= 220 &&
+             hero.primaryCtaLabel is string && hero.primaryCtaLabel.size() >= 1 && hero.primaryCtaLabel.size() <= 30 &&
+             hero.secondaryCtaLabel is string && hero.secondaryCtaLabel.size() >= 1 && hero.secondaryCtaLabel.size() <= 30 &&
+             hero.supportTitle is string && hero.supportTitle.size() >= 2 && hero.supportTitle.size() <= 80 &&
+             hero.supportSubtitle is string && hero.supportSubtitle.size() >= 2 && hero.supportSubtitle.size() <= 160;
+    }
+
+    function isValidPromoBannerConfig(banner) {
+      return banner is map &&
+             banner.size() == 9 &&
+             banner.enabled is bool &&
+             banner.eyebrow is string && banner.eyebrow.size() <= 40 &&
+             banner.title is string && banner.title.size() <= 90 &&
+             (!banner.enabled || banner.title.size() >= 2) &&
+             banner.subtitle is string && banner.subtitle.size() <= 180 &&
+             banner.ctaLabel is string && banner.ctaLabel.size() <= 30 &&
+             isValidBannerActionRoute(banner.actionRoute) &&
+             isValidOptionalHttpsUrl(banner.imageUrl) &&
+             isValidHexColor(banner.backgroundHex) &&
+             isValidHexColor(banner.textHex) &&
+             banner.backgroundHex != banner.textHex;
+    }
+
+    function isValidFeatureFlagsConfig(flags) {
+      return flags is map &&
+             flags.size() == 8 &&
+             flags.aiAssistantEnabled is bool &&
+             flags.serviceRepairEnabled is bool &&
+             flags.quoteRequestsEnabled is bool &&
+             flags.productReviewsEnabled is bool &&
+             flags.wishlistEnabled is bool &&
+             flags.promoBannerEnabled is bool &&
+             flags.maintenanceBannerEnabled is bool &&
+             flags.maintenanceBannerText is string && flags.maintenanceBannerText.size() <= 180 &&
+             (!flags.maintenanceBannerEnabled || flags.maintenanceBannerText.size() >= 4);
+    }
+
+    function isValidHomepageSections(sections) {
+      return sections is list &&
+             sections.size() >= 1 &&
+             sections.size() <= 6 &&
+             sections.hasOnly([
+               'PROMO_BANNER', 'WELCOME_HERO', 'CATEGORIES',
+               'FEATURED_PRODUCTS', 'SUPPORT_CARD', 'FOOTER'
+             ]) &&
+             sections.toSet().size() == sections.size();
+    }
+
+    function isValidCoreStorefrontPayload(data) {
+      return data.schemaVersion is int && data.schemaVersion == 1 &&
+             isValidThemeConfig(data.theme) &&
+             isValidHeroConfig(data.hero) &&
+             isValidPromoBannerConfig(data.promoBanner) &&
+             isValidFeatureFlagsConfig(data.featureFlags) &&
+             isValidHomepageSections(data.homepageSections);
+    }
+
+    function isValidPublishedConfig(data) {
+      return data.schemaVersion is int && data.schemaVersion == 1 &&
+             data.version is int && data.version >= 1 && data.version <= 1000000 &&
+             data.actionType is string && data.actionType in ['PUBLISH', 'ROLLBACK'] &&
+             (
+               (data.actionType == 'PUBLISH' && !('rolledBackFromVersion' in data) && isValidCoreStorefrontPayload(data)) ||
+               (data.actionType == 'ROLLBACK' &&
+                 'rolledBackFromVersion' in data &&
+                 data.rolledBackFromVersion is int &&
+                 data.rolledBackFromVersion >= 1 &&
+                 data.rolledBackFromVersion < data.version &&
+                 data.theme is map &&
+                 data.hero is map &&
+                 data.promoBanner is map &&
+                 data.featureFlags is map &&
+                 data.homepageSections is list)
+             ) &&
+             data.changeSummary is string && data.changeSummary.size() >= 2 && data.changeSummary.size() <= 200 &&
+             data.publishedByUid is string && data.publishedByUid.size() >= 1 && data.publishedByUid.size() <= 128 &&
+             data.publishedByEmail is string && data.publishedByEmail.size() >= 3 && data.publishedByEmail.size() <= 160 &&
+             isValidTimestamp(data.publishedAt) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidDraftConfig(data) {
+      return isValidCoreStorefrontPayload(data) &&
+             data.baseVersion is int && data.baseVersion >= 0 && data.baseVersion <= 1000000 &&
+             data.draftNote is string && data.draftNote.size() <= 200 &&
+             data.updatedByUid is string && data.updatedByUid.size() >= 1 && data.updatedByUid.size() <= 128 &&
+             data.updatedByEmail is string && data.updatedByEmail.size() >= 3 && data.updatedByEmail.size() <= 160 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidConfigHistorySnapshot(data) {
+      return data.schemaVersion is int && data.schemaVersion == 1 &&
+             data.version is int && data.version >= 1 && data.version <= 1000000 &&
+             data.actionType is string && data.actionType in ['PUBLISH', 'ROLLBACK'] &&
+             (
+               (data.actionType == 'PUBLISH' && !('rolledBackFromVersion' in data)) ||
+               (data.actionType == 'ROLLBACK' &&
+                 'rolledBackFromVersion' in data &&
+                 data.rolledBackFromVersion is int &&
+                 data.rolledBackFromVersion >= 1 &&
+                 data.rolledBackFromVersion < data.version)
+             ) &&
+             data.changeSummary is string && data.changeSummary.size() >= 2 && data.changeSummary.size() <= 200 &&
+             data.publishedByUid is string && data.publishedByUid.size() >= 1 && data.publishedByUid.size() <= 128 &&
+             data.publishedByEmail is string && data.publishedByEmail.size() >= 3 && data.publishedByEmail.size() <= 160 &&
+             data.theme is map &&
+             data.hero is map &&
+             data.promoBanner is map &&
+             data.featureFlags is map &&
+             data.homepageSections is list &&
+             isValidTimestamp(data.publishedAt);
+    }
+
+    function matchesPublishedSnapshotAfter(data) {
+      let pub = getAfter(/databases/$(database)/documents/app_config/published).data;
+      return pub.version == data.version &&
+             pub.publishedByUid == data.publishedByUid &&
+             pub.actionType == data.actionType &&
+             pub.theme == data.theme &&
+             pub.hero == data.hero &&
+             pub.promoBanner == data.promoBanner &&
+             pub.featureFlags == data.featureFlags &&
+             pub.homepageSections == data.homepageSections;
+    }
+
+    function matchesRollbackTarget(data) {
+      let target = get(/databases/$(database)/documents/app_config/published/history/$('v_' + string(data.rolledBackFromVersion))).data;
+      return target.theme == data.theme &&
+             target.hero == data.hero &&
+             target.promoBanner == data.promoBanner &&
+             target.featureFlags == data.featureFlags &&
+             target.homepageSections == data.homepageSections;
+    }
+
+    function isValidStorefrontCampaign(data) {
+      return data.name is string && data.name.size() >= 2 && data.name.size() <= 80 &&
+             data.status is string && data.status in ['DRAFT', 'PUBLISHED', 'ARCHIVED'] &&
+             data.priority is int && data.priority >= 1 && data.priority <= 100 &&
+             data.startAt is timestamp &&
+             data.endAt is timestamp &&
+             data.startAt >= timestamp.date(2024, 1, 1) &&
+             data.endAt <= timestamp.date(2035, 1, 1) &&
+             data.endAt > data.startAt &&
+             data.bannerEnabled is bool &&
+             data.bannerEyebrow is string && data.bannerEyebrow.size() <= 40 &&
+             data.bannerTitle is string && data.bannerTitle.size() <= 90 &&
+             (!data.bannerEnabled || data.bannerTitle.size() >= 2) &&
+             data.bannerSubtitle is string && data.bannerSubtitle.size() <= 180 &&
+             data.bannerCtaLabel is string && data.bannerCtaLabel.size() <= 30 &&
+             isValidBannerActionRoute(data.bannerActionRoute) &&
+             isValidOptionalHttpsUrl(data.bannerImageUrl) &&
+             isValidHexColor(data.bannerBackgroundHex) &&
+             isValidHexColor(data.bannerTextHex) &&
+             data.bannerBackgroundHex != data.bannerTextHex &&
+             data.applyThemeOverride is bool &&
+             (
+               (!data.applyThemeOverride && !('themeOverride' in data)) ||
+               (data.applyThemeOverride && 'themeOverride' in data && isValidThemeConfig(data.themeOverride))
+             ) &&
+             data.updatedByUid is string && data.updatedByUid.size() >= 1 && data.updatedByUid.size() <= 128 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidUserClockSync(data) {
+      return isValidTimestamp(data.serverTime);
+    }
+
     // --- COLLECTION RULES ---
 
     // 1. Storefront Catalog Products
@@ -446,6 +655,20 @@ service cloud.firestore {
         allow update: if false;
         allow delete: if isOwner(userId) && isValidId(messageId);
       }
+
+      // 3f. Owner-isolated Server Clock Sync Anchor (for trustworthy campaign scheduling)
+      match /meta/{metaId} {
+        allow get: if isOwner(userId) && metaId == 'clock_sync';
+        allow list: if false;
+
+        allow create, update: if isOwner(userId) &&
+                                 metaId == 'clock_sync' &&
+                                 incoming().keys().hasAll(['serverTime']) &&
+                                 incoming().keys().hasOnly(['serverTime']) &&
+                                 isValidUserClockSync(incoming());
+
+        allow delete: if isOwner(userId) && metaId == 'clock_sync';
+      }
     }
 
     // 4. Orders & Immutable Order Line Items
@@ -611,6 +834,187 @@ service cloud.firestore {
                        incoming().diff(existing()).affectedKeys().hasOnly(['status']);
 
       allow delete: if false;
+    }
+
+    // 8. Remote Configuration & Server-Driven UI (Published, Draft, Immutable History, Campaigns)
+    match /app_config/published {
+      allow get: if isSignedIn();
+      allow list: if false;
+
+      // Initial publication (v1): must be PUBLISH (exact 14 keys) and atomically record /history/v_1
+      allow create: if isSignedIn() &&
+                       incoming().size() == 14 &&
+                       incoming().version == 1 &&
+                       incoming().actionType == 'PUBLISH' &&
+                       incoming().publishedByUid == request.auth.uid &&
+                       isValidPublishedConfig(incoming()) &&
+                       isAdmin() &&
+                       existsAfter(/databases/$(database)/documents/app_config/published/history/v_1) &&
+                       getAfter(/databases/$(database)/documents/app_config/published/history/v_1).data.version == 1;
+
+      // Subsequent publications & one-click rollbacks:
+      // - Exact key-count guard (14 for PUBLISH, 15 with rolledBackFromVersion for ROLLBACK) blocks all shadow fields
+      // - Strictly monotonic version (existing.version + 1)
+      // - Immutable createdAt and schemaVersion + affectedKeys allowlist
+      // - Atomic immutable history snapshot /history/v_{version}
+      // - Rollbacks independently verified against historical snapshot payload
+      allow update: if isSignedIn() &&
+                       resource != null &&
+                       (
+                         (incoming().actionType == 'PUBLISH' && incoming().size() == 14) ||
+                         (incoming().actionType == 'ROLLBACK' && incoming().size() == 15)
+                       ) &&
+                       isValidPublishedConfig(incoming()) &&
+                       incoming().schemaVersion == existing().schemaVersion &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().version == existing().version + 1 &&
+                       incoming().publishedByUid == request.auth.uid &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'version', 'actionType', 'rolledBackFromVersion', 'changeSummary',
+                         'publishedByUid', 'publishedByEmail', 'theme', 'hero',
+                         'promoBanner', 'featureFlags', 'homepageSections',
+                         'publishedAt', 'updatedAt'
+                       ]) &&
+                       isAdmin() &&
+                       existsAfter(/databases/$(database)/documents/app_config/published/history/$('v_' + string(incoming().version))) &&
+                       getAfter(/databases/$(database)/documents/app_config/published/history/$('v_' + string(incoming().version))).data.version == incoming().version &&
+                       (
+                         incoming().actionType == 'PUBLISH' ||
+                         (
+                           exists(/databases/$(database)/documents/app_config/published/history/$('v_' + string(incoming().rolledBackFromVersion))) &&
+                           matchesRollbackTarget(incoming())
+                         )
+                       );
+
+      allow delete: if false;
+
+      // 8a. Immutable Publishing & Rollback History (/app_config/published/history/v_{version})
+      match /history/{versionId} {
+        allow get: if isSignedIn() && isValidId(versionId) && isAdmin();
+        allow list: if isVerifiedBootstrapAdmin();
+
+        allow create: if isSignedIn() &&
+                         isValidId(versionId) &&
+                         (
+                           (incoming().actionType == 'PUBLISH' && incoming().size() == 12) ||
+                           (incoming().actionType == 'ROLLBACK' && incoming().size() == 13)
+                         ) &&
+                         isValidConfigHistorySnapshot(incoming()) &&
+                         versionId == 'v_' + string(incoming().version) &&
+                         incoming().publishedByUid == request.auth.uid &&
+                         isAdmin() &&
+                         existsAfter(/databases/$(database)/documents/app_config/published) &&
+                         matchesPublishedSnapshotAfter(incoming());
+
+        allow update, delete: if false;
+      }
+
+      // 8b. Scheduled Storefront Campaigns (/app_config/published/campaigns/{campaignId})
+      match /campaigns/{campaignId} {
+        allow get: if isSignedIn() && isValidId(campaignId) && (resource.data.status == 'PUBLISHED' || isAdmin());
+        allow list: if isSignedIn() && (resource.data.status == 'PUBLISHED' || isVerifiedBootstrapAdmin());
+
+        allow create: if isSignedIn() &&
+                         isValidId(campaignId) &&
+                         incoming().keys().hasAll([
+                           'name', 'status', 'priority', 'startAt', 'endAt',
+                           'bannerEnabled', 'bannerEyebrow', 'bannerTitle', 'bannerSubtitle',
+                           'bannerCtaLabel', 'bannerActionRoute', 'bannerImageUrl',
+                           'bannerBackgroundHex', 'bannerTextHex', 'applyThemeOverride',
+                           'updatedByUid', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'name', 'status', 'priority', 'startAt', 'endAt',
+                           'bannerEnabled', 'bannerEyebrow', 'bannerTitle', 'bannerSubtitle',
+                           'bannerCtaLabel', 'bannerActionRoute', 'bannerImageUrl',
+                           'bannerBackgroundHex', 'bannerTextHex', 'applyThemeOverride',
+                           'themeOverride', 'updatedByUid', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().updatedByUid == request.auth.uid &&
+                         isValidStorefrontCampaign(incoming()) &&
+                         isAdmin();
+
+        allow update: if isSignedIn() &&
+                         resource != null &&
+                         isValidId(campaignId) &&
+                         incoming().keys().hasAll([
+                           'name', 'status', 'priority', 'startAt', 'endAt',
+                           'bannerEnabled', 'bannerEyebrow', 'bannerTitle', 'bannerSubtitle',
+                           'bannerCtaLabel', 'bannerActionRoute', 'bannerImageUrl',
+                           'bannerBackgroundHex', 'bannerTextHex', 'applyThemeOverride',
+                           'updatedByUid', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'name', 'status', 'priority', 'startAt', 'endAt',
+                           'bannerEnabled', 'bannerEyebrow', 'bannerTitle', 'bannerSubtitle',
+                           'bannerCtaLabel', 'bannerActionRoute', 'bannerImageUrl',
+                           'bannerBackgroundHex', 'bannerTextHex', 'applyThemeOverride',
+                           'themeOverride', 'updatedByUid', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidStorefrontCampaign(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().updatedByUid == request.auth.uid &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'name', 'status', 'priority', 'startAt', 'endAt',
+                           'bannerEnabled', 'bannerEyebrow', 'bannerTitle', 'bannerSubtitle',
+                           'bannerCtaLabel', 'bannerActionRoute', 'bannerImageUrl',
+                           'bannerBackgroundHex', 'bannerTextHex', 'applyThemeOverride',
+                           'themeOverride', 'updatedByUid', 'updatedAt'
+                         ]) &&
+                         isAdmin();
+
+        allow delete: if isSignedIn() && isValidId(campaignId) && isAdmin();
+      }
+    }
+
+    // 8c. Admin-Only Staging Draft Configuration (/app_config/draft)
+    match /app_config/draft {
+      allow get: if isSignedIn() && isAdmin();
+      allow list: if false;
+
+      allow create: if isSignedIn() &&
+                       incoming().keys().hasAll([
+                         'schemaVersion', 'baseVersion', 'draftNote',
+                         'updatedByUid', 'updatedByEmail', 'theme', 'hero',
+                         'promoBanner', 'featureFlags', 'homepageSections',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'schemaVersion', 'baseVersion', 'draftNote',
+                         'updatedByUid', 'updatedByEmail', 'theme', 'hero',
+                         'promoBanner', 'featureFlags', 'homepageSections',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().updatedByUid == request.auth.uid &&
+                       isValidDraftConfig(incoming()) &&
+                       isAdmin();
+
+      allow update: if isSignedIn() &&
+                       resource != null &&
+                       incoming().keys().hasAll([
+                         'schemaVersion', 'baseVersion', 'draftNote',
+                         'updatedByUid', 'updatedByEmail', 'theme', 'hero',
+                         'promoBanner', 'featureFlags', 'homepageSections',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'schemaVersion', 'baseVersion', 'draftNote',
+                         'updatedByUid', 'updatedByEmail', 'theme', 'hero',
+                         'promoBanner', 'featureFlags', 'homepageSections',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidDraftConfig(incoming()) &&
+                       incoming().schemaVersion == existing().schemaVersion &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedByUid == request.auth.uid &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'baseVersion', 'draftNote', 'updatedByUid', 'updatedByEmail',
+                         'theme', 'hero', 'promoBanner', 'featureFlags', 'homepageSections',
+                         'updatedAt'
+                       ]) &&
+                       isAdmin();
+
+      allow delete: if isSignedIn() && isAdmin();
     }
   }
 }
