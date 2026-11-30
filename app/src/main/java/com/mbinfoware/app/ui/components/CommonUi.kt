@@ -72,6 +72,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -90,6 +91,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import coil.size.Precision
 import com.mbinfoware.app.R
 import com.mbinfoware.app.data.model.AppPage
 import com.mbinfoware.app.data.model.BusinessInfo
@@ -127,8 +129,10 @@ fun productDrawableForKey(key: String): Int = when (key) {
 }
 
 /**
- * Memory-safe, Coil-backed product image loader supporting remote HTTPS `imageUrl` with
- * seamless fallback to bundled `drawable-nodpi` WebP assets.
+ * Memory-safe product image loader:
+ * - Renders bundled `drawable-nodpi` WebP assets directly via [painterResource] when no remote URL
+ *   is set (avoiding redundant async Coil coroutine dispatch and double-draw crossfade on budget GPUs).
+ * - Uses a remembered, size-downsampled Coil [ImageRequest] for remote HTTPS catalog photos.
  */
 @Composable
 fun ProductCatalogImage(
@@ -138,22 +142,38 @@ fun ProductCatalogImage(
     modifier: Modifier = Modifier,
     contentScale: ContentScale = ContentScale.Fit
 ) {
-    val context = LocalContext.current
     val fallbackRes = productDrawableForKey(imageKey)
-    val cleanUrl = imageUrl.trim().takeIf { it.startsWith("https://", ignoreCase = true) }
+    val cleanUrl = remember(imageUrl) {
+        imageUrl.trim().takeIf { it.startsWith("https://", ignoreCase = true) }
+    }
 
-    AsyncImage(
-        model = ImageRequest.Builder(context)
-            .data(cleanUrl ?: fallbackRes)
-            .crossfade(true)
-            .placeholder(fallbackRes)
-            .error(fallbackRes)
-            .fallback(fallbackRes)
-            .build(),
-        contentDescription = contentDescription,
-        contentScale = contentScale,
-        modifier = modifier
-    )
+    if (cleanUrl == null) {
+        Image(
+            painter = painterResource(id = fallbackRes),
+            contentDescription = contentDescription,
+            contentScale = contentScale,
+            modifier = modifier
+        )
+    } else {
+        val context = LocalContext.current
+        val request = remember(context, cleanUrl, fallbackRes) {
+            ImageRequest.Builder(context)
+                .data(cleanUrl)
+                .crossfade(true)
+                .precision(Precision.INEXACT)
+                .allowRgb565(true)
+                .placeholder(fallbackRes)
+                .error(fallbackRes)
+                .fallback(fallbackRes)
+                .build()
+        }
+        AsyncImage(
+            model = request,
+            contentDescription = contentDescription,
+            contentScale = contentScale,
+            modifier = modifier
+        )
+    }
 }
 
 @Composable

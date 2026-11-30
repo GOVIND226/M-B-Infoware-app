@@ -1,6 +1,7 @@
 package com.mbinfoware.app.data.model
 
 import androidx.annotation.Keep
+import androidx.compose.runtime.Immutable
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.DocumentId
 import com.google.firebase.firestore.IgnoreExtraProperties
@@ -66,6 +67,7 @@ enum class AppPage {
     TERMS
 }
 
+@Immutable
 @Keep
 @IgnoreExtraProperties
 data class Product(
@@ -150,6 +152,7 @@ fun buildProductSearchTokens(
     return tokens.take(30)
 }
 
+@Immutable
 @Keep
 @IgnoreExtraProperties
 data class UserProfile(
@@ -168,6 +171,7 @@ data class UserProfile(
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
+@Immutable
 @Keep
 @IgnoreExtraProperties
 data class SavedAddress(
@@ -183,6 +187,7 @@ data class SavedAddress(
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
+@Immutable
 @Keep
 @IgnoreExtraProperties
 data class CartEntry(
@@ -201,6 +206,7 @@ data class CartEntry(
     val lineTotal: Long get() = price * quantity
 }
 
+@Immutable
 @Keep
 @IgnoreExtraProperties
 data class WishlistEntry(
@@ -209,6 +215,7 @@ data class WishlistEntry(
     @ServerTimestamp val createdAt: Timestamp? = null
 )
 
+@Immutable
 @Keep
 @IgnoreExtraProperties
 data class SecurityAuditLog(
@@ -220,6 +227,7 @@ data class SecurityAuditLog(
     @ServerTimestamp val createdAt: Timestamp? = null
 )
 
+@Immutable
 @Keep
 @IgnoreExtraProperties
 data class AiChatMessageRecord(
@@ -231,6 +239,7 @@ data class AiChatMessageRecord(
     @ServerTimestamp val createdAt: Timestamp? = null
 )
 
+@Immutable
 @Keep
 @IgnoreExtraProperties
 data class AiFeedbackReport(
@@ -243,6 +252,7 @@ data class AiFeedbackReport(
     @ServerTimestamp val createdAt: Timestamp? = null
 )
 
+@Immutable
 @Keep
 @IgnoreExtraProperties
 data class OrderRecord(
@@ -272,6 +282,7 @@ data class OrderRecord(
     val grossItemsTotal: Long get() = subtotal + gst
 }
 
+@Immutable
 @Keep
 @IgnoreExtraProperties
 data class OrderLineItem(
@@ -288,6 +299,7 @@ data class OrderLineItem(
     val hsnCode: String get() = BusinessInfo.defaultHsnForCategory(category)
 }
 
+@Immutable
 @Keep
 @IgnoreExtraProperties
 data class ServiceTicket(
@@ -306,6 +318,7 @@ data class ServiceTicket(
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
+@Immutable
 @Keep
 @IgnoreExtraProperties
 data class QuoteRequest(
@@ -323,6 +336,7 @@ data class QuoteRequest(
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
+@Immutable
 @Keep
 @IgnoreExtraProperties
 data class ContactInquiry(
@@ -337,6 +351,7 @@ data class ContactInquiry(
     @ServerTimestamp val createdAt: Timestamp? = null
 )
 
+@Immutable
 @Keep
 @IgnoreExtraProperties
 data class ProductReview(
@@ -351,6 +366,7 @@ data class ProductReview(
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
+@Immutable
 data class FaqItem(
     val category: String,
     val question: String,
@@ -551,13 +567,22 @@ object FaqCatalog {
     )
 }
 
-fun formatInr(amount: Long): String {
-    val format = NumberFormat.getCurrencyInstance(Locale.forLanguageTag("en-IN"))
-    format.maximumFractionDigits = 0
-    return format.format(amount)
+private val inrCurrencyFormatter = object : ThreadLocal<NumberFormat>() {
+    override fun initialValue(): NumberFormat =
+        NumberFormat.getCurrencyInstance(Locale.forLanguageTag("en-IN")).apply {
+            maximumFractionDigits = 0
+        }
 }
+
+private val displayTimestampFormatter = object : ThreadLocal<SimpleDateFormat>() {
+    override fun initialValue(): SimpleDateFormat =
+        SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.forLanguageTag("en-IN"))
+}
+
+fun formatInr(amount: Long): String =
+    requireNotNull(inrCurrencyFormatter.get()).format(amount)
 
 fun formatTimestamp(timestamp: Timestamp?): String {
     val date = timestamp?.toDate() ?: Date()
-    return SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.forLanguageTag("en-IN")).format(date)
+    return requireNotNull(displayTimestampFormatter.get()).format(date)
 }

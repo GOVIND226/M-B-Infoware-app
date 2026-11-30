@@ -76,6 +76,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -564,46 +565,42 @@ private fun WelcomePrimaryCtaButton(
 
 @Composable
 private fun WelcomeMinimalistWaveBackdrop(modifier: Modifier = Modifier) {
-    Canvas(modifier = modifier) {
-        val w = size.width
-        val h = size.height
+    Spacer(
+        modifier = modifier.drawWithCache {
+            val w = size.width
+            val h = size.height
 
-        drawCircle(
-            brush = Brush.radialGradient(
+            val radialCenter = Offset(w * 0.96f, h * 0.14f)
+            val radialRadius = (w * 0.72f).coerceAtLeast(1f)
+            val radialBrush = Brush.radialGradient(
                 colors = listOf(
                     WelcomeWaveLight.copy(alpha = 0.42f),
                     WelcomeWaveLight.copy(alpha = 0.12f),
                     Color.Transparent
                 ),
-                center = Offset(w * 0.96f, h * 0.14f),
-                radius = w * 0.72f
-            ),
-            radius = w * 0.72f,
-            center = Offset(w * 0.96f, h * 0.14f)
-        )
+                center = radialCenter,
+                radius = radialRadius
+            )
 
-        val contourCount = 15
-        val strokePx = 1.dp.toPx()
-        for (i in 0 until contourCount) {
-            val fraction = i / (contourCount - 1).toFloat()
-            val alpha = 0.08f + (1f - kotlin.math.abs(fraction - 0.45f) * 1.4f).coerceIn(0f, 1f) * 0.18f
-            val path = Path().apply {
-                val startX = w * (0.60f + fraction * 0.09f)
-                val startY = h * (0.28f - fraction * 0.015f)
-                val cp1X = w * (0.71f + fraction * 0.06f)
-                val cp1Y = h * (0.14f + fraction * 0.045f)
-                val cp2X = w * (0.86f + fraction * 0.05f)
-                val cp2Y = h * (0.05f + fraction * 0.065f)
-                val endX = w * 1.06f
-                val endY = h * (0.01f + fraction * 0.14f)
+            val contourCount = 15
+            val strokeStyle = Stroke(width = 1.dp.toPx(), cap = StrokeCap.Round)
+            val contours = List(contourCount) { i ->
+                val fraction = i / (contourCount - 1).toFloat()
+                val alpha = 0.08f + (1f - kotlin.math.abs(fraction - 0.45f) * 1.4f).coerceIn(0f, 1f) * 0.18f
+                val path = Path().apply {
+                    val startX = w * (0.60f + fraction * 0.09f)
+                    val startY = h * (0.28f - fraction * 0.015f)
+                    val cp1X = w * (0.71f + fraction * 0.06f)
+                    val cp1Y = h * (0.14f + fraction * 0.045f)
+                    val cp2X = w * (0.86f + fraction * 0.05f)
+                    val cp2Y = h * (0.05f + fraction * 0.065f)
+                    val endX = w * 1.06f
+                    val endY = h * (0.01f + fraction * 0.14f)
 
-                moveTo(startX, startY)
-                cubicTo(cp1X, cp1Y, cp2X, cp2Y, endX, endY)
-            }
-
-            drawPath(
-                path = path,
-                brush = Brush.linearGradient(
+                    moveTo(startX, startY)
+                    cubicTo(cp1X, cp1Y, cp2X, cp2Y, endX, endY)
+                }
+                val brush = Brush.linearGradient(
                     colors = listOf(
                         Color.Transparent,
                         WelcomeWaveMid.copy(alpha = alpha),
@@ -611,78 +608,69 @@ private fun WelcomeMinimalistWaveBackdrop(modifier: Modifier = Modifier) {
                     ),
                     start = Offset(w * 0.58f, h * 0.29f),
                     end = Offset(w * 1.04f, h * 0.05f)
-                ),
-                style = Stroke(width = strokePx, cap = StrokeCap.Round)
-            )
-        }
+                )
+                path to brush
+            }
 
-        val backWave = Path().apply {
-            moveTo(0f, h * 0.91f)
-            cubicTo(
-                w * 0.24f, h * 0.865f,
-                w * 0.46f, h * 0.955f,
-                w * 0.74f, h * 0.905f
-            )
-            cubicTo(
-                w * 0.88f, h * 0.88f,
-                w * 0.95f, h * 0.865f,
-                w, h * 0.86f
-            )
-            lineTo(w, h)
-            lineTo(0f, h)
-            close()
-        }
-        drawPath(
-            path = backWave,
-            brush = Brush.horizontalGradient(
+            val backWave = Path().apply {
+                moveTo(0f, h * 0.91f)
+                cubicTo(
+                    w * 0.24f, h * 0.865f,
+                    w * 0.46f, h * 0.955f,
+                    w * 0.74f, h * 0.905f
+                )
+                cubicTo(
+                    w * 0.88f, h * 0.88f,
+                    w * 0.95f, h * 0.865f,
+                    w, h * 0.86f
+                )
+                lineTo(w, h)
+                lineTo(0f, h)
+                close()
+            }
+            val backWaveBrush = Brush.horizontalGradient(
                 colors = listOf(
                     WelcomeWaveLight.copy(alpha = 0.52f),
                     WelcomeWaveMid.copy(alpha = 0.34f),
                     WelcomeWaveLight.copy(alpha = 0.48f)
                 )
             )
-        )
 
-        val midWave = Path().apply {
-            moveTo(0f, h * 0.875f)
-            cubicTo(
-                w * 0.20f, h * 0.86f,
-                w * 0.42f, h * 0.92f,
-                w * 0.68f, h * 0.955f
-            )
-            cubicTo(
-                w * 0.84f, h * 0.975f,
-                w * 0.94f, h * 0.935f,
-                w, h * 0.915f
-            )
-            lineTo(w, h)
-            lineTo(0f, h)
-            close()
-        }
-        drawPath(
-            path = midWave,
-            brush = Brush.horizontalGradient(
+            val midWave = Path().apply {
+                moveTo(0f, h * 0.875f)
+                cubicTo(
+                    w * 0.20f, h * 0.86f,
+                    w * 0.42f, h * 0.92f,
+                    w * 0.68f, h * 0.955f
+                )
+                cubicTo(
+                    w * 0.84f, h * 0.975f,
+                    w * 0.94f, h * 0.935f,
+                    w, h * 0.915f
+                )
+                lineTo(w, h)
+                lineTo(0f, h)
+                close()
+            }
+            val midWaveBrush = Brush.horizontalGradient(
                 colors = listOf(
                     WelcomeWaveMid.copy(alpha = 0.22f),
                     WelcomeWaveLight.copy(alpha = 0.40f),
                     WelcomeWaveMid.copy(alpha = 0.42f)
                 )
             )
-        )
 
-        val frontAccentWave = Path().apply {
-            moveTo(w * 0.42f, h)
-            cubicTo(
-                w * 0.64f, h * 0.965f,
-                w * 0.84f, h * 0.95f,
-                w, h * 0.915f
-            )
-            lineTo(w, h)
-            close()
-        }
-        drawPath(
-            path = frontAccentWave,
-            brush = Brush.linearGradient(
+            val frontAccentWave = Path().apply {
+                moveTo(w * 0.42f, h)
+                cubicTo(
+                    w * 0.64f, h * 0.965f,
+                    w * 0.84f, h * 0.95f,
+                    w, h * 0.915f
+                )
+                lineTo(w, h)
+                close()
+            }
+            val frontAccentBrush = Brush.linearGradient(
                 colors = listOf(
                     WelcomeWaveMid.copy(alpha = 0.16f),
                     WelcomeWaveDeep.copy(alpha = 0.36f)
@@ -690,8 +678,26 @@ private fun WelcomeMinimalistWaveBackdrop(modifier: Modifier = Modifier) {
                 start = Offset(w * 0.45f, h),
                 end = Offset(w, h * 0.92f)
             )
-        )
-    }
+
+            onDrawBehind {
+                drawCircle(
+                    brush = radialBrush,
+                    radius = radialRadius,
+                    center = radialCenter
+                )
+                contours.forEach { (path, brush) ->
+                    drawPath(
+                        path = path,
+                        brush = brush,
+                        style = strokeStyle
+                    )
+                }
+                drawPath(path = backWave, brush = backWaveBrush)
+                drawPath(path = midWave, brush = midWaveBrush)
+                drawPath(path = frontAccentWave, brush = frontAccentBrush)
+            }
+        }
+    )
 }
 
 /**

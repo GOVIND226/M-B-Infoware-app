@@ -145,6 +145,7 @@ fun ShopScreen(
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize().background(palette.background)) {
         val columnsCount = maxOf(2, (maxWidth / 210.dp).toInt()).coerceAtMost(4)
+        val productRows = remember(filtered, columnsCount) { filtered.chunked(columnsCount) }
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
@@ -345,8 +346,9 @@ fun ShopScreen(
                 }
             } else {
                 items(
-                    items = filtered.chunked(columnsCount),
-                    key = { rowProducts -> rowProducts.joinToString("_") { it.id } }
+                    items = productRows,
+                    key = { rowProducts -> rowProducts.joinToString("_") { it.id } },
+                    contentType = { "shop_product_row" }
                 ) { rowProducts ->
                     Row(
                         modifier = Modifier.fillMaxWidth(),

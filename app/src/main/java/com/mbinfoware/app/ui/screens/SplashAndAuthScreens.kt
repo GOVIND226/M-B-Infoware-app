@@ -66,10 +66,16 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
@@ -121,7 +127,6 @@ fun SplashIntroScreen(
     val ripple1 = remember { Animatable(0f) }
     val ripple2 = remember { Animatable(0f) }
     val sheenProgress = remember { Animatable(-0.6f) }
-    val letterSpacingAnim = remember { Animatable(2.2f) }
     val progressAnim = remember { Animatable(0f) }
     val exitLift = remember { Animatable(0f) }
 
@@ -130,8 +135,10 @@ fun SplashIntroScreen(
     var animationFloorReached by remember { mutableStateOf(false) }
     var exitStarted by remember { mutableStateOf(false) }
 
+    // Keep state objects undelegated so animation ticks are read ONLY inside draw/graphicsLayer
+    // scopes — avoiding full-screen recompositions on 60Hz budget GPUs (e.g. Snapdragon 662).
     val infiniteTransition = rememberInfiniteTransition(label = "splash_ambient")
-    val orbitAngle by infiniteTransition.animateFloat(
+    val orbitAngleState = infiniteTransition.animateFloat(
         initialValue = 0f,
         targetValue = 360f,
         animationSpec = infiniteRepeatable(
@@ -140,7 +147,7 @@ fun SplashIntroScreen(
         ),
         label = "orbit_angle"
     )
-    val glowPulse by infiniteTransition.animateFloat(
+    val glowPulseState = infiniteTransition.animateFloat(
         initialValue = 0.94f,
         targetValue = 1.07f,
         animationSpec = infiniteRepeatable(
@@ -188,7 +195,6 @@ fun SplashIntroScreen(
         launch {
             delay(280)
             showWordmark = true
-            letterSpacingAnim.animateTo(-0.4f, tween(520, easing = FastOutSlowInEasing))
         }
         launch {
             delay(460)
@@ -214,45 +220,71 @@ fun SplashIntroScreen(
         onFinished()
     }
 
+    val backgroundBrush = remember {
+        Brush.verticalGradient(
+            colors = listOf(BrandBlue, Color(0xFF2158DF), BrandBlueDark)
+        )
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(BrandBlue, Color(0xFF2158DF), BrandBlueDark)
-                )
-            )
+            .background(backgroundBrush)
             .testTag("splash_screen")
     ) {
-        // Luminous atmospheric bloom & subtle expanding shockwave rings
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val emblemCenter = Offset(x = size.width / 2f, y = size.height * 0.44f)
+        // Static architectural top-right highlight cached once per screen size
+        Spacer(
+            modifier = Modifier
+                .fillMaxSize()
+                .drawWithCache {
+                    val highlightCenter = Offset(size.width * 0.88f, size.height * 0.12f)
+                    val highlightRadius = (size.minDimension * 0.45f).coerceAtLeast(1f)
+                    val highlightBrush = Brush.radialGradient(
+                        colors = listOf(Color.White.copy(alpha = 0.10f), Color.Transparent),
+                        center = highlightCenter,
+                        radius = highlightRadius
+                    )
+                    onDrawBehind {
+                        drawCircle(
+                            brush = highlightBrush,
+                            radius = highlightRadius,
+                            center = highlightCenter
+                        )
+                    }
+                }
+        )
 
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        Color.White.copy(alpha = 0.20f),
-                        Color.White.copy(alpha = 0.05f),
-                        Color.Transparent
-                    ),
-                    center = emblemCenter,
-                    radius = size.minDimension * 0.62f * glowPulse
-                ),
-                radius = size.minDimension * 0.62f * glowPulse,
-                center = emblemCenter
-            )
-
-            // Subtle architectural top-right highlight
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(Color.White.copy(alpha = 0.10f), Color.Transparent),
-                    center = Offset(size.width * 0.88f, size.height * 0.12f),
-                    radius = size.minDimension * 0.45f
-                ),
-                radius = size.minDimension * 0.45f,
-                center = Offset(size.width * 0.88f, size.height * 0.12f)
-            )
-        }
+        // Luminous atmospheric bloom cached once and pulsed purely via GPU transform matrix
+        Spacer(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    val pulse = glowPulseState.value
+                    scaleX = pulse
+                    scaleY = pulse
+                    transformOrigin = TransformOrigin(0.5f, 0.44f)
+                }
+                .drawWithCache {
+                    val emblemCenter = Offset(x = size.width / 2f, y = size.height * 0.44f)
+                    val bloomRadius = (size.minDimension * 0.62f).coerceAtLeast(1f)
+                    val bloomBrush = Brush.radialGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = 0.20f),
+                            Color.White.copy(alpha = 0.05f),
+                            Color.Transparent
+                        ),
+                        center = emblemCenter,
+                        radius = bloomRadius
+                    )
+                    onDrawBehind {
+                        drawCircle(
+                            brush = bloomBrush,
+                            radius = bloomRadius,
+                            center = emblemCenter
+                        )
+                    }
+                }
+        )
 
         Column(
             modifier = Modifier
@@ -290,34 +322,37 @@ fun SplashIntroScreen(
                 ) {
                     // Expanding shockwave ripples & precision orbital light arcs centered on the emblem
                     Canvas(modifier = Modifier.fillMaxSize()) {
-                        if (ripple1.value > 0f && ripple1.value < 1f) {
-                            val r = 56.dp.toPx() + ripple1.value * 132.dp.toPx()
+                        val r1 = ripple1.value
+                        if (r1 > 0f && r1 < 1f) {
+                            val r = 56.dp.toPx() + r1 * 132.dp.toPx()
                             drawCircle(
-                                color = Color.White.copy(alpha = (1f - ripple1.value) * 0.34f),
+                                color = Color.White.copy(alpha = (1f - r1) * 0.34f),
                                 radius = r,
                                 center = center,
                                 style = Stroke(width = 2.dp.toPx())
                             )
                         }
-                        if (ripple2.value > 0f && ripple2.value < 1f) {
-                            val r = 56.dp.toPx() + ripple2.value * 164.dp.toPx()
+                        val r2 = ripple2.value
+                        if (r2 > 0f && r2 < 1f) {
+                            val r = 56.dp.toPx() + r2 * 164.dp.toPx()
                             drawCircle(
-                                color = Color.White.copy(alpha = (1f - ripple2.value) * 0.22f),
+                                color = Color.White.copy(alpha = (1f - r2) * 0.22f),
                                 radius = r,
                                 center = center,
                                 style = Stroke(width = 1.5.dp.toPx())
                             )
                         }
+                        val orbit = orbitAngleState.value
                         drawArc(
                             color = Color.White.copy(alpha = 0.42f),
-                            startAngle = orbitAngle,
+                            startAngle = orbit,
                             sweepAngle = 96f,
                             useCenter = false,
                             style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round)
                         )
                         drawArc(
                             color = Color.White.copy(alpha = 0.18f),
-                            startAngle = orbitAngle + 180f,
+                            startAngle = orbit + 180f,
                             sweepAngle = 64f,
                             useCenter = false,
                             style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round)
@@ -334,33 +369,32 @@ fun SplashIntroScreen(
                             .size(116.dp)
                             .testTag("splash_app_logo")
                     ) {
-                        Box(modifier = Modifier.fillMaxSize()) {
-                            Image(
-                                painter = painterResource(id = R.drawable.mb_splash_logo_light),
-                                contentDescription = "M B Infoware Logo",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
-                            )
-
-                            // One-shot diagonal specular sheen sweep
-                            if (sheenProgress.value in -0.5f..1.55f) {
-                                Canvas(modifier = Modifier.fillMaxSize()) {
-                                    val bandWidth = size.width * 0.45f
-                                    val startX = sheenProgress.value * size.width
-                                    drawRect(
-                                        brush = Brush.linearGradient(
-                                            colors = listOf(
-                                                Color.Transparent,
-                                                Color.White.copy(alpha = 0.45f),
-                                                Color.Transparent
-                                            ),
-                                            start = Offset(startX - bandWidth, 0f),
-                                            end = Offset(startX + bandWidth, size.height)
+                        Image(
+                            painter = painterResource(id = R.drawable.mb_splash_logo_light),
+                            contentDescription = "M B Infoware Logo",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .drawWithContent {
+                                    drawContent()
+                                    val sweep = sheenProgress.value
+                                    if (sweep in -0.5f..1.55f) {
+                                        val bandWidth = size.width * 0.45f
+                                        val startX = sweep * size.width
+                                        drawRect(
+                                            brush = Brush.linearGradient(
+                                                colors = listOf(
+                                                    Color.Transparent,
+                                                    Color.White.copy(alpha = 0.45f),
+                                                    Color.Transparent
+                                                ),
+                                                start = Offset(startX - bandWidth, 0f),
+                                                end = Offset(startX + bandWidth, size.height)
+                                            )
                                         )
-                                    )
+                                    }
                                 }
-                            }
-                        }
+                        )
                     }
                 }
 
@@ -375,7 +409,7 @@ fun SplashIntroScreen(
                         text = BusinessInfo.NAME,
                         style = MaterialTheme.typography.headlineLarge.copy(
                             fontWeight = FontWeight.ExtraBold,
-                            letterSpacing = letterSpacingAnim.value.sp
+                            letterSpacing = (-0.4).sp
                         ),
                         color = SurfaceWhite,
                         textAlign = TextAlign.Center,
@@ -417,7 +451,7 @@ fun SplashIntroScreen(
                 }
             }
 
-            // Bottom Minimal Progress Track
+            // Bottom Minimal Progress Track (drawn in drawBehind to avoid per-frame layout passes)
             AnimatedVisibility(
                 visible = showTagline,
                 enter = fadeIn(tween(360))
@@ -432,16 +466,19 @@ fun SplashIntroScreen(
                             .height(4.dp)
                             .clip(RoundedCornerShape(50))
                             .background(Color.White.copy(alpha = 0.24f))
+                            .drawBehind {
+                                val fraction = progressAnim.value.coerceIn(0f, 1f)
+                                if (fraction > 0f) {
+                                    val radius = size.height / 2f
+                                    drawRoundRect(
+                                        color = SurfaceWhite,
+                                        size = Size(width = size.width * fraction, height = size.height),
+                                        cornerRadius = CornerRadius(radius, radius)
+                                    )
+                                }
+                            }
                             .testTag("splash_progress_bar")
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth(progressAnim.value.coerceIn(0f, 1f))
-                                .height(4.dp)
-                                .clip(RoundedCornerShape(50))
-                                .background(SurfaceWhite)
-                        )
-                    }
+                    )
                     Spacer(modifier = Modifier.height(10.dp))
                     Text(
                         text = if (isAuthCheckComplete) "Ready" else "Preparing your store…",

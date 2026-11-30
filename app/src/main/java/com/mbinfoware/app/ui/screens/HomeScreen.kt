@@ -23,7 +23,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -95,6 +95,7 @@ fun HomeScreen(
     val featured = remember(state.products) {
         state.products.filter { it.featured }.ifEmpty { state.products.take(4) }
     }
+    val featuredRows = remember(featured) { featured.chunked(2) }
     var visible by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
@@ -114,63 +115,132 @@ fun HomeScreen(
             .fillMaxSize()
             .background(palette.background)
             .testTag("home_sections_list"),
-        contentPadding = PaddingValues(top = 18.dp, bottom = if (state.cartCount > 0) 114.dp else 84.dp),
-        verticalArrangement = Arrangement.spacedBy(24.dp)
+        contentPadding = PaddingValues(top = 18.dp, bottom = if (state.cartCount > 0) 114.dp else 84.dp)
     ) {
-        items(
-            items = visibleSections,
-            key = { section -> section.wireValue }
-        ) { section ->
+        visibleSections.forEachIndexed { index, section ->
+            val sectionBottomSpacing = if (index < visibleSections.lastIndex) 24.dp else 0.dp
             when (section) {
                 HomepageSectionKey.PROMO_BANNER -> {
-                    StorefrontPromoBannerCard(
-                        banner = remoteConfig.promoBanner,
-                        isOffline = remoteConfig.isOffline,
-                        onNavigate = onNavigate
-                    )
+                    item(
+                        key = section.wireValue,
+                        contentType = "promo_banner"
+                    ) {
+                        Box(modifier = Modifier.padding(bottom = sectionBottomSpacing)) {
+                            StorefrontPromoBannerCard(
+                                banner = remoteConfig.promoBanner,
+                                isOffline = remoteConfig.isOffline,
+                                onNavigate = onNavigate
+                            )
+                        }
+                    }
                 }
 
                 HomepageSectionKey.WELCOME_HERO -> {
-                    HomeWelcomeHeroSection(
-                        visible = visible,
-                        hero = remoteConfig.hero,
-                        palette = palette,
-                        serviceRepairEnabled = flags.serviceRepairEnabled,
-                        onNavigate = onNavigate
-                    )
+                    item(
+                        key = section.wireValue,
+                        contentType = "welcome_hero"
+                    ) {
+                        Box(modifier = Modifier.padding(bottom = sectionBottomSpacing)) {
+                            HomeWelcomeHeroSection(
+                                visible = visible,
+                                hero = remoteConfig.hero,
+                                palette = palette,
+                                serviceRepairEnabled = flags.serviceRepairEnabled,
+                                onNavigate = onNavigate
+                            )
+                        }
+                    }
                 }
 
                 HomepageSectionKey.CATEGORIES -> {
-                    HomeCategoriesSection(
-                        palette = palette,
-                        serviceRepairEnabled = flags.serviceRepairEnabled,
-                        onNavigate = onNavigate
-                    )
+                    item(
+                        key = section.wireValue,
+                        contentType = "categories"
+                    ) {
+                        Box(modifier = Modifier.padding(bottom = sectionBottomSpacing)) {
+                            HomeCategoriesSection(
+                                palette = palette,
+                                serviceRepairEnabled = flags.serviceRepairEnabled,
+                                onNavigate = onNavigate
+                            )
+                        }
+                    }
                 }
 
                 HomepageSectionKey.FEATURED_PRODUCTS -> {
-                    HomeFeaturedProductsSection(
-                        state = state,
-                        featured = featured,
-                        palette = palette,
-                        wishlistEnabled = flags.wishlistEnabled,
-                        onNavigate = onNavigate,
-                        onOpenProduct = onOpenProduct,
-                        onIncrementCart = onIncrementCart,
-                        onDecrementCart = onDecrementCart,
-                        onToggleWishlist = onToggleWishlist
-                    )
+                    item(
+                        key = section.wireValue,
+                        contentType = "featured_header"
+                    ) {
+                        HomeFeaturedProductsHeader(
+                            palette = palette,
+                            onNavigate = onNavigate,
+                            modifier = Modifier.padding(
+                                bottom = if (featuredRows.isEmpty()) sectionBottomSpacing else 14.dp
+                            )
+                        )
+                    }
+                    itemsIndexed(
+                        items = featuredRows,
+                        key = { _, pair -> "featured_row_${pair.joinToString("_") { it.id }}" },
+                        contentType = { _, _ -> "featured_product_row" }
+                    ) { rowIndex, pair ->
+                        val rowBottomPadding = if (rowIndex < featuredRows.lastIndex) {
+                            12.dp
+                        } else {
+                            12.dp + sectionBottomSpacing
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(
+                                    start = 18.dp,
+                                    end = 18.dp,
+                                    bottom = rowBottomPadding
+                                ),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            pair.forEach { product ->
+                                BlinkitProductCard(
+                                    product = product,
+                                    quantityInCart = state.cartQuantityFor(product.id),
+                                    isWishlisted = product.id in state.wishlistIds,
+                                    onOpenDetail = { onOpenProduct(product) },
+                                    onIncrement = { onIncrementCart(product) },
+                                    onDecrement = { onDecrementCart(product.id) },
+                                    onToggleWishlist = { onToggleWishlist(product.id) },
+                                    wishlistEnabled = flags.wishlistEnabled,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            if (pair.size == 1) Spacer(modifier = Modifier.weight(1f))
+                        }
+                    }
                 }
 
                 HomepageSectionKey.SUPPORT_CARD -> {
-                    HomeSupportCardSection(
-                        hero = remoteConfig.hero,
-                        palette = palette
-                    )
+                    item(
+                        key = section.wireValue,
+                        contentType = "support_card"
+                    ) {
+                        Box(modifier = Modifier.padding(bottom = sectionBottomSpacing)) {
+                            HomeSupportCardSection(
+                                hero = remoteConfig.hero,
+                                palette = palette
+                            )
+                        }
+                    }
                 }
 
                 HomepageSectionKey.FOOTER -> {
-                    MbFooter(onNavigate = { onNavigate(it, null) })
+                    item(
+                        key = section.wireValue,
+                        contentType = "footer"
+                    ) {
+                        Box(modifier = Modifier.padding(bottom = sectionBottomSpacing)) {
+                            MbFooter(onNavigate = { onNavigate(it, null) })
+                        }
+                    }
                 }
             }
         }
@@ -369,80 +439,45 @@ private fun HomeCategoriesSection(
 }
 
 @Composable
-private fun HomeFeaturedProductsSection(
-    state: StoreUiState,
-    featured: List<Product>,
+private fun HomeFeaturedProductsHeader(
     palette: StorefrontThemePalette,
-    wishlistEnabled: Boolean,
     onNavigate: (AppPage, String?) -> Unit,
-    onOpenProduct: (Product) -> Unit,
-    onIncrementCart: (Product) -> Unit,
-    onDecrementCart: (String) -> Unit,
-    onToggleWishlist: (String) -> Unit
+    modifier: Modifier = Modifier
 ) {
-    Column(
-        modifier = Modifier
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
             .padding(horizontal = 18.dp)
-            .testTag("home_section_featured_products")
+            .testTag("home_section_featured_products"),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column {
-                Text(
-                    text = "Popular Products",
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
-                    color = palette.textPrimary
-                )
-                Text(
-                    text = "Tap Add to Cart to order quickly",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = InkMuted
-                )
-            }
-            Surface(
-                shape = RoundedCornerShape(50),
-                color = palette.primarySoft,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(50))
-                    .clickable { onNavigate(AppPage.SHOP, "All") }
-                    .testTag("home_see_all_button")
-            ) {
-                Text(
-                    text = "See all",
-                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                    color = palette.primary,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
-                )
-            }
+        Column {
+            Text(
+                text = "Popular Products",
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
+                color = palette.textPrimary
+            )
+            Text(
+                text = "Tap Add to Cart to order quickly",
+                style = MaterialTheme.typography.bodySmall,
+                color = InkMuted
+            )
         }
-
-        Spacer(modifier = Modifier.height(14.dp))
-
-        featured.chunked(2).forEach { pair ->
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                pair.forEach { product ->
-                    BlinkitProductCard(
-                        product = product,
-                        quantityInCart = state.cartQuantityFor(product.id),
-                        isWishlisted = product.id in state.wishlistIds,
-                        onOpenDetail = { onOpenProduct(product) },
-                        onIncrement = { onIncrementCart(product) },
-                        onDecrement = { onDecrementCart(product.id) },
-                        onToggleWishlist = { onToggleWishlist(product.id) },
-                        wishlistEnabled = wishlistEnabled,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-                if (pair.size == 1) Spacer(modifier = Modifier.weight(1f))
-            }
+        Surface(
+            shape = RoundedCornerShape(50),
+            color = palette.primarySoft,
+            modifier = Modifier
+                .clip(RoundedCornerShape(50))
+                .clickable { onNavigate(AppPage.SHOP, "All") }
+                .testTag("home_see_all_button")
+        ) {
+            Text(
+                text = "See all",
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                color = palette.primary,
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+            )
         }
     }
 }
