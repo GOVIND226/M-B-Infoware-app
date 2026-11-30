@@ -35,6 +35,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LocalShipping
@@ -63,8 +64,10 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -80,6 +83,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
@@ -93,6 +97,8 @@ import com.mbinfoware.app.data.repository.FirestoreStoreRepository
 import com.mbinfoware.app.security.AuthEntryDestination
 import com.mbinfoware.app.security.AuthEntryViewModel
 import com.mbinfoware.app.security.AuthErrorFeedback
+import com.mbinfoware.app.security.AuthFlowController
+import com.mbinfoware.app.security.AuthFlowUiState
 import com.mbinfoware.app.security.onGoogleSignInClicked
 import com.mbinfoware.app.security.signOutSafely
 import com.mbinfoware.app.ui.components.AiChatBottomSheet
@@ -111,6 +117,7 @@ import com.mbinfoware.app.ui.screens.FaqScreen
 import com.mbinfoware.app.ui.screens.HomeScreen
 import com.mbinfoware.app.ui.screens.OrderConfirmationScreen
 import com.mbinfoware.app.ui.screens.OrderTrackingScreen
+import com.mbinfoware.app.ui.screens.PrivacyPolicyScreen
 import com.mbinfoware.app.ui.screens.ProductDetailDialog
 import com.mbinfoware.app.ui.screens.ProfileManagementScreen
 import com.mbinfoware.app.ui.screens.QuoteRequestDialog
@@ -119,6 +126,7 @@ import com.mbinfoware.app.ui.screens.ServiceScreen
 import com.mbinfoware.app.ui.screens.ShopScreen
 import com.mbinfoware.app.ui.screens.SplashIntroScreen
 import com.mbinfoware.app.ui.screens.TaxInvoiceDialog
+import com.mbinfoware.app.ui.screens.TermsOfServiceScreen
 import com.mbinfoware.app.ui.screens.WelcomeLandingScreen
 import com.mbinfoware.app.ui.theme.BorderHairline
 import com.mbinfoware.app.ui.theme.BrandBlue
@@ -130,9 +138,11 @@ import com.mbinfoware.app.ui.theme.InkMuted
 import com.mbinfoware.app.ui.theme.InkPrimary
 import com.mbinfoware.app.ui.theme.InkSecondary
 import com.mbinfoware.app.ui.theme.MbInfowareTheme
+import com.mbinfoware.app.ui.theme.SurfaceSoft
 import com.mbinfoware.app.ui.theme.SurfaceWhite
 import com.mbinfoware.app.ui.viewmodel.RemoteConfigViewModel
 import com.mbinfoware.app.ui.viewmodel.StoreViewModel
+import kotlinx.coroutines.CoroutineScope
 
 private data class NavTab(
     val page: AppPage,
@@ -155,42 +165,90 @@ fun MbInfowareRoot(
     val authController = authEntryViewModel.controller
     val authState by authEntryViewModel.state.collectAsStateWithLifecycle()
 
-    // Observe mid-session external auth state changes (e.g., revoked session while in store)
+    var isClearingSession by remember { mutableStateOf(false) }
+
     DisposableEffect(authController) {
         val listener = FirebaseAuth.AuthStateListener { auth ->
-            authController.onExternalAuthStateChanged(auth.currentUser?.uid)
+            if (!isClearingSession) {
+                authController.onExternalAuthStateChanged(auth.currentUser?.uid)
+            }
         }
         Firebase.auth.addAuthStateListener(listener)
         onDispose { Firebase.auth.removeAuthStateListener(listener) }
     }
 
-    // Validate existing Firebase session once during splash without auto-triggering Google Sign-In
     LaunchedEffect(authEntryViewModel) {
         authEntryViewModel.ensureSessionValidated()
     }
 
-    LaunchedEffect(authState.destination) {
-        when (authState.destination) {
-            AuthEntryDestination.SPLASH -> {
+    LaunchedEffect(authState.destination, isClearingSession) {
+        when {
+            isClearingSession -> {
+                onSystemBarsStyleChanged(true, true)
+                onToggleScreenShield(false)
+            }
+            authState.destination == AuthEntryDestination.SPLASH -> {
                 onSystemBarsStyleChanged(false, false)
                 onToggleScreenShield(false)
             }
-
-            AuthEntryDestination.WELCOME -> {
-                // Clean white minimalist canvas -> dark status bar & navigation bar icons
+            authState.destination == AuthEntryDestination.WELCOME ||
+                authState.destination == AuthEntryDestination.AUTH_SELECTION -> {
                 onSystemBarsStyleChanged(true, true)
                 onToggleScreenShield(false)
             }
-
-            AuthEntryDestination.AUTH_SELECTION -> {
-                onSystemBarsStyleChanged(true, true)
-                onToggleScreenShield(false)
-            }
-
-            AuthEntryDestination.STORE -> {
+            authState.destination == AuthEntryDestination.STORE -> {
                 onSystemBarsStyleChanged(true, true)
             }
         }
+    }
+
+    val launchInteractiveGoogleSignIn = {
+        if (authController.tryBeginSignIn()) {
+            onGoogleSignInClicked(
+                context = context,
+                credentialManager = credentialManager,
+                scope = scope,
+                onAuthSuccess = {
+                    val signedInUid = Firebase.auth.currentUser?.uid
+                    if (!signedInUid.isNullOrBlank()) {
+                        authController.onSignInSucceeded(signedInUid)
+                    } else {
+                        authController.onSignInFailed(
+                            AuthErrorFeedback("Sign-in succeeded, but your session could not be verified. Please try again.")
+                        )
+                    }
+                },
+                onAuthError = { msg ->
+                    authController.onSignInFailed(AuthErrorFeedback(msg))
+                },
+                onAuthCancelled = {
+                    authController.onSignInCancelled()
+                },
+                onAuthErrorDetailed = { feedback ->
+                    authController.onSignInFailed(feedback)
+                }
+            )
+        }
+    }
+
+    if (isClearingSession) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(CanvasBg),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                CircularProgressIndicator(color = BrandBlue, modifier = Modifier.size(36.dp))
+                Text(
+                    text = "Signing out securely...",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = InkSecondary,
+                    modifier = Modifier.padding(top = 12.dp)
+                )
+            }
+        }
+        return
     }
 
     AnimatedContent(
@@ -237,7 +295,8 @@ fun MbInfowareRoot(
 
             AuthEntryDestination.WELCOME -> {
                 WelcomeLandingScreen(
-                    onGetStarted = { authController.onGetStartedClicked() }
+                    onGetStarted = { authController.onGetStartedClicked() },
+                    onBrowseAsGuest = { authController.onContinueAsGuest() }
                 )
             }
 
@@ -249,52 +308,41 @@ fun MbInfowareRoot(
                     errorMessage = authState.errorMessage,
                     isNetworkError = authState.isNetworkError,
                     onBack = { authController.onBackFromAuthSelection() },
-                    onContinueWithGoogle = {
-                        if (!authController.tryBeginSignIn()) return@AuthSelectionScreen
-                        onGoogleSignInClicked(
-                            context = context,
-                            credentialManager = credentialManager,
-                            scope = scope,
-                            onAuthSuccess = {
-                                val signedInUid = Firebase.auth.currentUser?.uid
-                                if (!signedInUid.isNullOrBlank()) {
-                                    authController.onSignInSucceeded(signedInUid)
-                                } else {
-                                    authController.onSignInFailed(
-                                        AuthErrorFeedback("Sign-in succeeded, but your session could not be verified. Please try again.")
-                                    )
-                                }
-                            },
-                            onAuthError = { msg ->
-                                authController.onSignInFailed(AuthErrorFeedback(msg))
-                            },
-                            onAuthCancelled = {
-                                authController.onSignInCancelled()
-                            },
-                            onAuthErrorDetailed = { feedback ->
-                                authController.onSignInFailed(feedback)
-                            }
-                        )
-                    },
+                    onContinueWithGoogle = launchInteractiveGoogleSignIn,
                     onDismissSessionNotice = { authController.dismissSessionNotice() },
-                    onDismissError = { authController.clearError() }
+                    onDismissError = { authController.clearError() },
+                    onContinueAsGuest = { authController.onContinueAsGuest() }
                 )
             }
 
             AuthEntryDestination.STORE -> {
-                val uid = authState.activeUserId ?: Firebase.auth.currentUser?.uid
-                if (uid != null) {
-                    key(uid) {
-                        AuthenticatedStoreHost(
-                            currentUserId = uid,
-                            onToggleScreenShield = onToggleScreenShield,
-                            onSignOut = {
-                                signOutSafely(credentialManager, scope) {
+                val activeUid = if (authState.isGuestBrowsing) {
+                    ""
+                } else {
+                    (authState.activeUserId ?: Firebase.auth.currentUser?.uid).orEmpty()
+                }
+                val sessionKey = activeUid.ifBlank { "guest" }
+                key(sessionKey) {
+                    StoreHost(
+                        currentUserId = activeUid,
+                        authState = authState,
+                        authController = authController,
+                        onLaunchGoogleSignIn = launchInteractiveGoogleSignIn,
+                        onToggleScreenShield = onToggleScreenShield,
+                        onSignOut = { beforeClear ->
+                            isClearingSession = true
+                            signOutSafely(
+                                credentialManager = credentialManager,
+                                scope = scope,
+                                context = context,
+                                beforeClearPersistence = beforeClear,
+                                onSignOutComplete = {
                                     authController.onExplicitSignOut()
+                                    isClearingSession = false
                                 }
-                            }
-                        )
-                    }
+                            )
+                        }
+                    )
                 }
             }
         }
@@ -302,42 +350,48 @@ fun MbInfowareRoot(
 }
 
 @Composable
-private fun AuthenticatedStoreHost(
+private fun StoreHost(
     currentUserId: String,
+    authState: AuthFlowUiState,
+    authController: AuthFlowController,
+    onLaunchGoogleSignIn: () -> Unit,
     onToggleScreenShield: (Boolean) -> Unit,
-    onSignOut: () -> Unit
+    onSignOut: (beforeClear: () -> Unit) -> Unit
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val application = remember(context) { context.applicationContext as Application }
+    val sessionKey = currentUserId.ifBlank { "guest" }
 
     val viewModel: StoreViewModel = viewModel(
-        key = currentUserId,
+        key = "store_$sessionKey",
         factory = viewModelFactory {
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY]) { "APPLICATION_KEY missing" }
+                val savedState = createSavedStateHandle()
                 val databaseId = app.getString(R.string.firestore_database_id)
                 val db = FirebaseFirestore.getInstance(databaseId)
-                StoreViewModel(FirestoreStoreRepository(db), currentUserId)
+                StoreViewModel(
+                    repository = FirestoreStoreRepository(db),
+                    currentUserId = currentUserId,
+                    savedStateHandle = savedState
+                )
             }
         }
     )
 
     val remoteConfigViewModel: RemoteConfigViewModel = viewModel(
-        key = "remote_config_$currentUserId",
+        key = "remote_config_$sessionKey",
         factory = remember(application) { RemoteConfigViewModel.factory(application) }
     )
 
-    // Lifecycle-safe remote config observation: starts once on authenticated host enter and
-    // stops cleanly on sign-out / host disposal so zero duplicate listeners survive.
-    DisposableEffect(remoteConfigViewModel, currentUserId) {
+    DisposableEffect(remoteConfigViewModel, sessionKey) {
         remoteConfigViewModel.startSession(isInitiallyOffline = !isDeviceOnline(context))
         onDispose {
             remoteConfigViewModel.stopSession()
         }
     }
 
-    // Re-evaluate scheduled campaigns and resync server clock when returning to foreground.
     DisposableEffect(lifecycleOwner, remoteConfigViewModel) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
@@ -350,14 +404,13 @@ private fun AuthenticatedStoreHost(
         }
     }
 
-    // Observe network transitions for offline banner cache policy and post-offline clock resync.
     DisposableEffect(context, remoteConfigViewModel) {
         val connectivityManager = runCatching {
             context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
         }.getOrNull()
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
-                remoteConfigViewModel.onConnectivityChanged(isOnline = true)
+                remoteConfigViewModel.onConnectivityChanged(isOnline = isDeviceOnline(context))
             }
 
             override fun onLost(network: Network) {
@@ -365,8 +418,9 @@ private fun AuthenticatedStoreHost(
             }
 
             override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
-                val hasInternet = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-                remoteConfigViewModel.onConnectivityChanged(isOnline = hasInternet)
+                val hasValidatedInternet = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                    capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                remoteConfigViewModel.onConnectivityChanged(isOnline = hasValidatedInternet)
             }
         }
         val registered = connectivityManager != null && runCatching {
@@ -382,6 +436,15 @@ private fun AuthenticatedStoreHost(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val remoteConfig by remoteConfigViewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
+    val featureFlags = remoteConfig.featureFlags
+    val palette = remoteConfig.themePalette
+
+    val triggerSignOut = {
+        onSignOut {
+            remoteConfigViewModel.stopSession()
+            viewModel.stopSessionStreams()
+        }
+    }
 
     LaunchedEffect(state.userProfile?.screenShieldEnabled) {
         onToggleScreenShield(state.userProfile?.screenShieldEnabled == true)
@@ -395,507 +458,595 @@ private fun AuthenticatedStoreHost(
         }
     }
 
-    val profile = state.userProfile
-
-    // 1. Loading Cloud Profile before exposing catalog
-    if (state.isLoadingProfile && profile == null) {
-        Box(
-            modifier = Modifier.fillMaxSize().background(CanvasBg),
-            contentAlignment = Alignment.Center
-        ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                CircularProgressIndicator(color = BrandBlue, modifier = Modifier.size(38.dp))
-                Text(
-                    text = "Loading your account...",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = InkSecondary,
-                    modifier = Modifier.padding(top = 14.dp)
-                )
-            }
-        }
-        return
-    }
-
-    // 2b. Fail-closed gate: never expose storefront if cloud profile failed to load
-    if (profile == null) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(CanvasBg)
-                .padding(24.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Surface(
-                shape = RoundedCornerShape(22.dp),
-                color = SurfaceWhite,
-                border = BorderStroke(1.dp, BorderHairline),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.ErrorOutline,
-                        contentDescription = null,
-                        tint = DangerRed,
-                        modifier = Modifier.size(40.dp)
-                    )
-                    Text(
-                        text = "Unable to load your account",
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
-                        color = InkPrimary,
-                        textAlign = TextAlign.Center
-                    )
-                    Text(
-                        text = state.errorBanner ?: "Please check your internet connection and try again.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = InkSecondary,
-                        textAlign = TextAlign.Center
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Button(
-                        onClick = { viewModel.retryProfileSync() },
-                        shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = BrandBlue, contentColor = Color.White),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("profile_retry_button")
-                    ) {
-                        Text("Retry", fontWeight = FontWeight.Bold)
-                    }
-                    OutlinedButton(
-                        onClick = onSignOut,
-                        shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.dp, DangerBorder),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("profile_error_sign_out_button")
-                    ) {
-                        Text("Sign Out", color = DangerRed, fontWeight = FontWeight.Bold)
-                    }
-                }
-            }
-        }
-        return
-    }
-
-    // 2. First-Time Sign-Up Onboarding Gate
-    if (!profile.onboardingCompleted) {
-        AccountOnboardingScreen(
-            profile = profile,
-            isBusy = state.isBusy,
-            onCompleteProfile = { name, phone, street, city, pincode ->
-                viewModel.completeOnboardingAndProfile(name, phone, street, city, pincode)
-            }
-        )
-        return
-    }
-
-    // 3. Full Authenticated Storefront — Clean, Easy, Fast
-    val featureFlags = remoteConfig.featureFlags
-    val palette = remoteConfig.themePalette
-
-    // Safely close active overlays or leave disabled sections if feature flags change remotely
-    LaunchedEffect(featureFlags.aiAssistantEnabled) {
-        if (!featureFlags.aiAssistantEnabled && state.isAiChatOpen) {
-            viewModel.setAiChatOpen(false)
-        }
-    }
-    LaunchedEffect(featureFlags.quoteRequestsEnabled) {
-        if (!featureFlags.quoteRequestsEnabled && state.quoteProduct != null) {
-            viewModel.closeQuoteDialog()
-        }
-    }
-    LaunchedEffect(featureFlags.serviceRepairEnabled, state.currentPage) {
-        if (!featureFlags.serviceRepairEnabled && state.currentPage == AppPage.SERVICE) {
-            viewModel.navigateTo(AppPage.HOME)
-        }
-    }
-
-    val navTabs = remember(featureFlags.serviceRepairEnabled) {
-        buildList {
-            add(NavTab(AppPage.HOME, "Home", Icons.Filled.Home))
-            add(NavTab(AppPage.SHOP, "Shop", Icons.Filled.Storefront))
-            if (featureFlags.serviceRepairEnabled) {
-                add(NavTab(AppPage.SERVICE, "Repair", Icons.Filled.Build))
-            }
-            add(NavTab(AppPage.ORDERS, "Orders", Icons.Filled.LocalShipping))
-            add(NavTab(AppPage.ACCOUNT, "Account", Icons.Filled.Person))
-        }
-    }
-
-    val isTopLevelTab = state.currentPage in navTabs.map { it.page }
-    val showTopHeader = isTopLevelTab
-    val showFloatingCart = state.cartCount > 0 && state.currentPage in listOf(AppPage.HOME, AppPage.SHOP, AppPage.SERVICE, AppPage.ORDERS)
-    val showAiBubble = featureFlags.aiAssistantEnabled && isTopLevelTab && !state.isAiChatOpen
-
-    BackHandler(
-        enabled = state.currentPage != AppPage.HOME ||
-            state.isAiChatOpen ||
-            state.isCartSheetOpen ||
-            state.isAddressSheetOpen ||
-            state.selectedProduct != null ||
-            state.quoteProduct != null ||
-            state.activeInvoiceOrder != null
-    ) {
-        viewModel.navigateBack()
-    }
-
     MbInfowareTheme(remotePalette = palette) {
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val useNavigationRail = maxWidth >= 680.dp
+        val profile = state.userProfile
 
-        Row(modifier = Modifier.fillMaxSize().background(palette.background)) {
-            if (useNavigationRail) {
-                NavigationRail(containerColor = palette.surface) {
-                    navTabs.forEach { tab ->
-                        NavigationRailItem(
-                            selected = state.currentPage == tab.page,
-                            onClick = { viewModel.navigateTo(tab.page) },
-                            icon = { Icon(tab.icon, contentDescription = tab.label) },
-                            label = { Text(tab.label) }
+        if (!state.isGuestMode) {
+            if (state.isLoadingProfile && profile == null) {
+                Box(
+                    modifier = Modifier.fillMaxSize().background(CanvasBg),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        CircularProgressIndicator(color = BrandBlue, modifier = Modifier.size(38.dp))
+                        Text(
+                            text = "Loading your account...",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = InkSecondary,
+                            modifier = Modifier.padding(top = 14.dp)
                         )
                     }
                 }
+                return@MbInfowareTheme
             }
 
-            Scaffold(
-                containerColor = palette.background,
-                snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
-                topBar = {
-                    if (showTopHeader) {
-                        BlinkitStyleTopHeader(
-                            state = state,
-                            onSearchChange = { viewModel.updateSearchQuery(it) },
-                            onSearchSubmit = { viewModel.navigateTo(AppPage.SHOP) },
-                            onOpenAddressPicker = { viewModel.setAddressSheetOpen(true) },
-                            onNavigate = { page, cat -> viewModel.navigateTo(page, cat) },
-                            showAiButton = showAiBubble,
-                            onOpenAiChat = { viewModel.setAiChatOpen(true) }
-                        )
-                    }
-                },
-                bottomBar = {
-                    if (!useNavigationRail && isTopLevelTab) {
-                        Column {
-                            HorizontalDivider(color = BorderHairline, thickness = 1.dp)
-                            NavigationBar(containerColor = palette.surface, tonalElevation = 0.dp) {
-                                navTabs.forEach { tab ->
-                                    val selected = state.currentPage == tab.page
-                                    NavigationBarItem(
-                                        selected = selected,
-                                        onClick = { viewModel.navigateTo(tab.page) },
-                                        icon = { Icon(tab.icon, contentDescription = tab.label) },
-                                        label = {
-                                            Text(
-                                                text = tab.label,
-                                                style = MaterialTheme.typography.labelSmall.copy(
-                                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                                                )
-                                            )
-                                        },
-                                        colors = NavigationBarItemDefaults.colors(
-                                            selectedIconColor = palette.primary,
-                                            selectedTextColor = palette.primary,
-                                            indicatorColor = palette.primarySoft,
-                                            unselectedIconColor = InkMuted,
-                                            unselectedTextColor = InkMuted
-                                        )
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            ) { innerPadding ->
+            if (profile == null) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(innerPadding)
+                        .background(CanvasBg)
+                        .padding(24.dp),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Column(modifier = Modifier.fillMaxSize()) {
-                        state.errorBanner?.let { banner ->
-                            Surface(
+                    Surface(
+                        shape = RoundedCornerShape(22.dp),
+                        color = SurfaceWhite,
+                        border = BorderStroke(1.dp, BorderHairline),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.ErrorOutline,
+                                contentDescription = null,
+                                tint = DangerRed,
+                                modifier = Modifier.size(40.dp)
+                            )
+                            Text(
+                                text = "Unable to load your account",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                color = InkPrimary,
+                                textAlign = TextAlign.Center
+                            )
+                            Text(
+                                text = state.errorBanner ?: "Please check your internet connection and try again.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = InkSecondary,
+                                textAlign = TextAlign.Center
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Button(
+                                onClick = { viewModel.retryProfileSync() },
                                 shape = RoundedCornerShape(14.dp),
-                                color = DangerSoft,
+                                colors = ButtonDefaults.buttonColors(containerColor = BrandBlue, contentColor = Color.White),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("profile_retry_button")
+                            ) {
+                                Text("Retry", fontWeight = FontWeight.Bold)
+                            }
+                            OutlinedButton(
+                                onClick = triggerSignOut,
+                                shape = RoundedCornerShape(14.dp),
                                 border = BorderStroke(1.dp, DangerBorder),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 8.dp)
-                                    .testTag("store_error_banner")
+                                    .height(48.dp)
+                                    .testTag("profile_error_sign_out_button")
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.ErrorOutline,
-                                        contentDescription = null,
-                                        tint = DangerRed,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text(
-                                        text = banner,
-                                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                                        color = DangerRed,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    IconButton(
-                                        onClick = { viewModel.clearErrorBanner() },
-                                        modifier = Modifier.size(32.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.Close,
-                                            contentDescription = "Dismiss error",
-                                            tint = DangerRed,
-                                            modifier = Modifier.size(16.dp)
-                                        )
+                                Text("Sign Out", color = DangerRed, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+                return@MbInfowareTheme
+            }
+
+            if (!profile.onboardingCompleted) {
+                AccountOnboardingScreen(
+                    profile = profile,
+                    isBusy = state.isBusy,
+                    onCompleteProfile = { name, phone, street, city, pincode ->
+                        viewModel.completeOnboardingAndProfile(name, phone, street, city, pincode)
+                    }
+                )
+                return@MbInfowareTheme
+            }
+        }
+
+        LaunchedEffect(featureFlags.aiAssistantEnabled) {
+            if (!featureFlags.aiAssistantEnabled && state.isAiChatOpen) {
+                viewModel.setAiChatOpen(false)
+            }
+        }
+        LaunchedEffect(featureFlags.quoteRequestsEnabled) {
+            if (!featureFlags.quoteRequestsEnabled && state.quoteProduct != null) {
+                viewModel.closeQuoteDialog()
+            }
+        }
+        LaunchedEffect(featureFlags.serviceRepairEnabled, state.currentPage) {
+            if (!featureFlags.serviceRepairEnabled && state.currentPage == AppPage.SERVICE) {
+                viewModel.navigateTo(AppPage.HOME, isBottomTab = true)
+            }
+        }
+
+        val navTabs = remember(featureFlags.serviceRepairEnabled) {
+            buildList {
+                add(NavTab(AppPage.HOME, "Home", Icons.Filled.Home))
+                add(NavTab(AppPage.SHOP, "Shop", Icons.Filled.Storefront))
+                if (featureFlags.serviceRepairEnabled) {
+                    add(NavTab(AppPage.SERVICE, "Repair", Icons.Filled.Build))
+                }
+                add(NavTab(AppPage.ORDERS, "Orders", Icons.Filled.LocalShipping))
+                add(NavTab(AppPage.ACCOUNT, "Account", Icons.Filled.Person))
+            }
+        }
+
+        val isTopLevelTab = state.currentPage in navTabs.map { it.page }
+        val showTopHeader = isTopLevelTab
+        val showFloatingCart = state.cartCount > 0 && state.currentPage in listOf(AppPage.HOME, AppPage.SHOP, AppPage.SERVICE, AppPage.ORDERS)
+
+        BackHandler(
+            enabled = state.currentPage != AppPage.HOME ||
+                state.isSignInSheetOpen ||
+                state.isAiChatOpen ||
+                state.isCartSheetOpen ||
+                state.isAddressSheetOpen ||
+                state.selectedProduct != null ||
+                state.quoteProduct != null ||
+                state.activeInvoiceOrder != null
+        ) {
+            if (state.isSignInSheetOpen) {
+                authController.clearError()
+            }
+            viewModel.navigateBack()
+        }
+
+        Box(modifier = Modifier.fillMaxSize()) {
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                val useNavigationRail = maxWidth >= 680.dp
+
+                Row(modifier = Modifier.fillMaxSize().background(palette.background)) {
+                    if (useNavigationRail) {
+                        NavigationRail(containerColor = palette.surface) {
+                            navTabs.forEach { tab ->
+                                NavigationRailItem(
+                                    selected = state.currentPage == tab.page,
+                                    onClick = { viewModel.navigateTo(tab.page, isBottomTab = true) },
+                                    icon = { Icon(tab.icon, contentDescription = tab.label) },
+                                    label = { Text(tab.label) }
+                                )
+                            }
+                        }
+                    }
+
+                    Scaffold(
+                        containerColor = palette.background,
+                        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+                        topBar = {
+                            if (showTopHeader) {
+                                BlinkitStyleTopHeader(
+                                    state = state,
+                                    onSearchChange = { viewModel.updateSearchQuery(it) },
+                                    onSearchSubmit = { viewModel.submitGlobalSearch() },
+                                    onOpenAddressPicker = { viewModel.setAddressSheetOpen(true) },
+                                    onNavigate = { page, cat -> viewModel.navigateTo(page, cat) },
+                                    showAskAiButton = featureFlags.aiAssistantEnabled,
+                                    onOpenAiChat = { viewModel.setAiChatOpen(true) }
+                                )
+                            }
+                        },
+                        bottomBar = {
+                            if (!useNavigationRail && isTopLevelTab) {
+                                Column {
+                                    HorizontalDivider(color = BorderHairline, thickness = 1.dp)
+                                    NavigationBar(containerColor = palette.surface, tonalElevation = 0.dp) {
+                                        navTabs.forEach { tab ->
+                                            val selected = state.currentPage == tab.page
+                                            NavigationBarItem(
+                                                selected = selected,
+                                                onClick = { viewModel.navigateTo(tab.page, isBottomTab = true) },
+                                                icon = { Icon(tab.icon, contentDescription = tab.label) },
+                                                label = {
+                                                    Text(
+                                                        text = tab.label,
+                                                        style = MaterialTheme.typography.labelSmall.copy(
+                                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                                        )
+                                                    )
+                                                },
+                                                colors = NavigationBarItemDefaults.colors(
+                                                    selectedIconColor = palette.primary,
+                                                    selectedTextColor = palette.primary,
+                                                    indicatorColor = palette.primarySoft,
+                                                    unselectedIconColor = InkMuted,
+                                                    unselectedTextColor = InkMuted
+                                                )
+                                            )
+                                        }
                                     }
                                 }
                             }
                         }
-
-                        StorefrontMaintenanceBanner(banner = remoteConfig.maintenanceBanner)
-
-                        AnimatedContent(
-                            targetState = state.currentPage,
-                            transitionSpec = {
-                                fadeIn(animationSpec = tween(220)) togetherWith fadeOut(animationSpec = tween(140))
-                            },
-                            modifier = Modifier.weight(1f),
-                            label = "page_transition"
-                        ) { page ->
-                        when (page) {
-                            AppPage.HOME -> HomeScreen(
-                                state = state,
-                                onNavigate = { p, category -> viewModel.navigateTo(p, category) },
-                                onOpenProduct = { viewModel.openProductDetail(it) },
-                                onIncrementCart = { viewModel.incrementCart(it) },
-                                onDecrementCart = { viewModel.decrementCart(it) },
-                                onToggleWishlist = { viewModel.toggleWishlist(it) },
-                                remoteConfig = remoteConfig
-                            )
-
-                            AppPage.SHOP -> ShopScreen(
-                                state = state,
-                                onQuickSearch = { viewModel.updateSearchQuery(it) },
-                                onSelectCategory = { viewModel.selectCategory(it) },
-                                onSelectPriceRange = { viewModel.selectPriceRange(it) },
-                                onSelectSort = { viewModel.selectSort(it) },
-                                onResetFilters = { viewModel.resetFilters() },
-                                onOpenProduct = { viewModel.openProductDetail(it) },
-                                onIncrementCart = { viewModel.incrementCart(it) },
-                                onDecrementCart = { viewModel.decrementCart(it) },
-                                onToggleWishlist = { viewModel.toggleWishlist(it) },
-                                wishlistEnabled = featureFlags.wishlistEnabled
-                            )
-
-                            AppPage.SERVICE -> ServiceScreen(
-                                state = state,
-                                onCreateTicket = { name, phone, email, model, serial, issue, priority, cb ->
-                                    viewModel.submitServiceTicket(name, phone, email, model, serial, issue, priority, cb)
-                                }
-                            )
-
-                            AppPage.ORDERS -> OrderTrackingScreen(
-                                state = state,
-                                onOpenInvoice = { viewModel.openInvoice(it) },
-                                onCancelOrder = { viewModel.cancelOrder(it) }
-                            )
-
-                            AppPage.ACCOUNT -> AccountScreen(
-                                state = state,
-                                onNavigate = { viewModel.navigateTo(it) },
-                                onSaveProfile = { n, p -> viewModel.saveProfile(n, p) },
-                                onAddAddress = { l, r, ph, s, c, pin -> viewModel.addAddress(l, r, ph, s, c, pin) },
-                                onUpdateAddress = { id, l, r, ph, s, c, pin, def ->
-                                    viewModel.updateAddress(id, l, r, ph, s, c, pin, def)
-                                },
-                                onSelectDefaultAddress = { viewModel.selectDefaultAddress(it) },
-                                onDeleteAddress = { viewModel.deleteAddress(it) },
-                                onOpenProduct = { viewModel.openProductDetail(it) },
-                                onIncrementCart = { viewModel.incrementCart(it) },
-                                onDecrementCart = { viewModel.decrementCart(it) },
-                                onToggleWishlist = { viewModel.toggleWishlist(it) },
-                                onSignOut = onSignOut,
-                                wishlistEnabled = featureFlags.wishlistEnabled
-                            )
-
-                            AppPage.PROFILE_EDIT -> ProfileManagementScreen(
-                                state = state,
-                                onBack = { viewModel.navigateBack() },
-                                onNavigate = { viewModel.navigateTo(it) },
-                                onSaveProfile = { n, p -> viewModel.saveProfile(n, p) },
-                                onAddAddress = { l, r, ph, s, c, pin, def ->
-                                    viewModel.addAddress(l, r, ph, s, c, pin, def)
-                                },
-                                onUpdateAddress = { id, l, r, ph, s, c, pin, def ->
-                                    viewModel.updateAddress(id, l, r, ph, s, c, pin, def)
-                                },
-                                onSelectDefaultAddress = { viewModel.selectDefaultAddress(it) },
-                                onDeleteAddress = { viewModel.deleteAddress(it) }
-                            )
-
-                            AppPage.SECURITY -> SecurityCenterScreen(
-                                state = state,
-                                onBack = { viewModel.navigateBack() },
-                                onToggleScreenShield = { viewModel.toggleScreenShield(it) }
-                            )
-
-                            AppPage.CHECKOUT -> CheckoutScreen(
-                                state = state,
-                                onBack = { viewModel.navigateBack() },
-                                onPlaceOrder = { n, e, ph, a, c, pin, pay, note ->
-                                    viewModel.placeOrder(n, e, ph, a, c, pin, pay, note)
-                                }
-                            )
-
-                            AppPage.ORDER_CONFIRMATION -> {
-                                val confirmed = state.lastConfirmedOrder
-                                if (confirmed != null) {
-                                    OrderConfirmationScreen(
-                                        order = confirmed,
-                                        onViewInvoice = { viewModel.openInvoice(confirmed) },
-                                        onTrackOrder = { viewModel.navigateTo(AppPage.ORDERS) },
-                                        onContinueShopping = { viewModel.navigateTo(AppPage.HOME) }
-                                    )
-                                } else {
-                                    LaunchedEffect(Unit) {
-                                        viewModel.navigateTo(AppPage.HOME)
-                                    }
-                                }
-                            }
-
-                            AppPage.ABOUT -> AboutScreen(onBack = { viewModel.navigateBack() })
-                            AppPage.CONTACT -> ContactScreen(
-                                state = state,
-                                onBack = { viewModel.navigateBack() },
-                                onSubmitContact = { n, e, ph, subj, msg, cb ->
-                                    viewModel.submitContact(n, e, ph, subj, msg, cb)
-                                }
-                            )
-                            AppPage.FAQ -> FaqScreen(onBack = { viewModel.navigateBack() })
-                        }
-                    }
-                    }
-
-                    // Smooth Floating Cart Bar
-                    if (showFloatingCart) {
-                        FloatingCartBar(
-                            cartCount = state.cartCount,
-                            cartTotal = state.cartSubtotal,
-                            savings = state.cartSavings,
-                            onOpenCart = { viewModel.setCartSheetOpen(true) },
+                    ) { innerPadding ->
+                        Box(
                             modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .fillMaxWidth()
-                        )
+                                .fillMaxSize()
+                                .padding(innerPadding)
+                        ) {
+                            Column(modifier = Modifier.fillMaxSize()) {
+                                if (remoteConfig.isOffline) {
+                                    OfflineStatusBanner()
+                                }
+
+                                state.errorBanner?.let { banner ->
+                                    Surface(
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = DangerSoft,
+                                        border = BorderStroke(1.dp, DangerBorder),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 16.dp, vertical = 6.dp)
+                                            .testTag("store_error_banner")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.ErrorOutline,
+                                                contentDescription = null,
+                                                tint = DangerRed,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Text(
+                                                text = banner,
+                                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                                                color = DangerRed,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            IconButton(
+                                                onClick = { viewModel.clearErrorBanner() },
+                                                modifier = Modifier.size(48.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.Close,
+                                                    contentDescription = "Dismiss error",
+                                                    tint = DangerRed,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                StorefrontMaintenanceBanner(banner = remoteConfig.maintenanceBanner)
+
+                                AnimatedContent(
+                                    targetState = state.currentPage,
+                                    transitionSpec = {
+                                        fadeIn(animationSpec = tween(220)) togetherWith fadeOut(animationSpec = tween(140))
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                    label = "page_transition"
+                                ) { page ->
+                                    when (page) {
+                                        AppPage.HOME -> HomeScreen(
+                                            state = state,
+                                            onNavigate = { p, category -> viewModel.navigateTo(p, category) },
+                                            onOpenProduct = { viewModel.openProductDetail(it) },
+                                            onIncrementCart = { viewModel.incrementCart(it) },
+                                            onDecrementCart = { viewModel.decrementCart(it) },
+                                            onToggleWishlist = { viewModel.toggleWishlist(it) },
+                                            remoteConfig = remoteConfig
+                                        )
+
+                                        AppPage.SHOP -> ShopScreen(
+                                            state = state,
+                                            onQuickSearch = { viewModel.updateSearchQuery(it) },
+                                            onSelectCategory = { viewModel.selectCategory(it) },
+                                            onSelectPriceRange = { viewModel.selectPriceRange(it) },
+                                            onSelectSort = { viewModel.selectSort(it) },
+                                            onResetFilters = { viewModel.resetFilters() },
+                                            onOpenProduct = { viewModel.openProductDetail(it) },
+                                            onIncrementCart = { viewModel.incrementCart(it) },
+                                            onDecrementCart = { viewModel.decrementCart(it) },
+                                            onToggleWishlist = { viewModel.toggleWishlist(it) },
+                                            wishlistEnabled = featureFlags.wishlistEnabled
+                                        )
+
+                                        AppPage.SERVICE -> ServiceScreen(
+                                            state = state,
+                                            onCreateTicket = { name, phone, email, model, serial, issue, priority, cb ->
+                                                viewModel.submitServiceTicket(name, phone, email, model, serial, issue, priority, cb)
+                                            }
+                                        )
+
+                                        AppPage.ORDERS -> OrderTrackingScreen(
+                                            state = state,
+                                            onOpenInvoice = { viewModel.openInvoice(it) },
+                                            onCancelOrder = { viewModel.cancelOrder(it) },
+                                            onRequestSignIn = {
+                                                viewModel.requestSignInPrompt("Sign in with Google to view your orders, tax invoices, and bulk quotes.")
+                                            }
+                                        )
+
+                                        AppPage.ACCOUNT -> AccountScreen(
+                                            state = state,
+                                            onNavigate = { viewModel.navigateTo(it) },
+                                            onSaveProfile = { n, p -> viewModel.saveProfile(n, p) },
+                                            onAddAddress = { l, r, ph, s, c, pin -> viewModel.addAddress(l, r, ph, s, c, pin) },
+                                            onUpdateAddress = { id, l, r, ph, s, c, pin, def ->
+                                                viewModel.updateAddress(id, l, r, ph, s, c, pin, def)
+                                            },
+                                            onSelectDefaultAddress = { viewModel.selectDefaultAddress(it) },
+                                            onDeleteAddress = { viewModel.deleteAddress(it) },
+                                            onOpenProduct = { viewModel.openProductDetail(it) },
+                                            onIncrementCart = { viewModel.incrementCart(it) },
+                                            onDecrementCart = { viewModel.decrementCart(it) },
+                                            onToggleWishlist = { viewModel.toggleWishlist(it) },
+                                            onSignOut = triggerSignOut,
+                                            onRequestSignIn = {
+                                                viewModel.requestSignInPrompt("Sign in with Google to save addresses, track orders, and manage your profile.")
+                                            },
+                                            onDeleteAccount = {
+                                                viewModel.deleteAccount { triggerSignOut() }
+                                            },
+                                            wishlistEnabled = featureFlags.wishlistEnabled
+                                        )
+
+                                        AppPage.PROFILE_EDIT -> ProfileManagementScreen(
+                                            state = state,
+                                            onBack = { viewModel.navigateBack() },
+                                            onNavigate = { viewModel.navigateTo(it) },
+                                            onSaveProfile = { n, p -> viewModel.saveProfile(n, p) },
+                                            onAddAddress = { l, r, ph, s, c, pin, def ->
+                                                viewModel.addAddress(l, r, ph, s, c, pin, def)
+                                            },
+                                            onUpdateAddress = { id, l, r, ph, s, c, pin, def ->
+                                                viewModel.updateAddress(id, l, r, ph, s, c, pin, def)
+                                            },
+                                            onSelectDefaultAddress = { viewModel.selectDefaultAddress(it) },
+                                            onDeleteAddress = { viewModel.deleteAddress(it) }
+                                        )
+
+                                        AppPage.SECURITY -> SecurityCenterScreen(
+                                            state = state,
+                                            onBack = { viewModel.navigateBack() },
+                                            onToggleScreenShield = { viewModel.toggleScreenShield(it) },
+                                            onNavigate = { viewModel.navigateTo(it) },
+                                            onDeleteAccount = {
+                                                viewModel.deleteAccount { triggerSignOut() }
+                                            }
+                                        )
+
+                                        AppPage.CHECKOUT -> CheckoutScreen(
+                                            state = state,
+                                            onBack = { viewModel.navigateBack() },
+                                            onPlaceOrder = { n, e, ph, a, c, pin, pay, note ->
+                                                viewModel.placeOrder(n, e, ph, a, c, pin, pay, note)
+                                            }
+                                        )
+
+                                        AppPage.ORDER_CONFIRMATION -> {
+                                            val confirmed = state.lastConfirmedOrder
+                                            if (confirmed != null) {
+                                                OrderConfirmationScreen(
+                                                    order = confirmed,
+                                                    onViewInvoice = { viewModel.openInvoice(confirmed) },
+                                                    onTrackOrder = { viewModel.navigateTo(AppPage.ORDERS, isBottomTab = true) },
+                                                    onContinueShopping = { viewModel.navigateTo(AppPage.HOME, isBottomTab = true) }
+                                                )
+                                            } else {
+                                                LaunchedEffect(Unit) {
+                                                    viewModel.navigateTo(AppPage.HOME, isBottomTab = true)
+                                                }
+                                            }
+                                        }
+
+                                        AppPage.ABOUT -> AboutScreen(onBack = { viewModel.navigateBack() })
+                                        AppPage.CONTACT -> ContactScreen(
+                                            state = state,
+                                            onBack = { viewModel.navigateBack() },
+                                            onSubmitContact = { n, e, ph, subj, msg, cb ->
+                                                viewModel.submitContact(n, e, ph, subj, msg, cb)
+                                            }
+                                        )
+                                        AppPage.FAQ -> FaqScreen(onBack = { viewModel.navigateBack() })
+                                        AppPage.PRIVACY_POLICY -> PrivacyPolicyScreen(onBack = { viewModel.navigateBack() })
+                                        AppPage.TERMS -> TermsOfServiceScreen(onBack = { viewModel.navigateBack() })
+                                    }
+                                }
+                            }
+
+                            if (showFloatingCart) {
+                                FloatingCartBar(
+                                    cartCount = state.cartCount,
+                                    cartTotal = state.cartGrossItemsTotal,
+                                    savings = state.cartSavings,
+                                    onOpenCart = { viewModel.setCartSheetOpen(true) },
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .fillMaxWidth()
+                                )
+                            }
+                        }
                     }
                 }
             }
-        }
-    }
 
-    // --- MODALS & SHEETS ---
-
-    if (state.isAiChatOpen && featureFlags.aiAssistantEnabled) {
-        AiChatBottomSheet(
-            state = state,
-            onDismiss = { viewModel.setAiChatOpen(false) },
-            onSendMessage = { viewModel.sendAiMessage(it) },
-            onRetry = { viewModel.retryLastAiMessage() },
-            onClearChat = { viewModel.clearAiChat() },
-            onOpenProduct = { product ->
-                viewModel.setAiChatOpen(false)
-                viewModel.openProductDetail(product)
-            },
-            onAddToCart = { product ->
-                viewModel.incrementCart(product)
-            },
-            onCancelGeneration = { viewModel.cancelActiveAiRequest() }
-        )
-    }
-
-    if (state.isCartSheetOpen) {
-        CartBottomSheet(
-            state = state,
-            onDismiss = { viewModel.setCartSheetOpen(false) },
-            onIncrement = { viewModel.incrementCart(it) },
-            onDecrement = { viewModel.decrementCart(it) },
-            onRemove = { viewModel.removeFromCart(it) },
-            onProceedCheckout = {
-                viewModel.setCartSheetOpen(false)
-                viewModel.navigateTo(AppPage.CHECKOUT)
+            if (state.isSignInSheetOpen && state.isGuestMode) {
+                Surface(
+                    color = CanvasBg,
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    AuthSelectionScreen(
+                        isAuthInProgress = authState.isAuthInProgress,
+                        canNavigateBack = true,
+                        sessionNotice = null,
+                        errorMessage = authState.errorMessage,
+                        isNetworkError = authState.isNetworkError,
+                        customSubtitle = state.signInPromptMessage,
+                        onBack = {
+                            if (!authState.isAuthInProgress) {
+                                authController.clearError()
+                                viewModel.dismissSignInPrompt()
+                            }
+                        },
+                        onContinueWithGoogle = onLaunchGoogleSignIn,
+                        onDismissSessionNotice = { authController.dismissSessionNotice() },
+                        onDismissError = { authController.clearError() },
+                        onContinueAsGuest = {
+                            authController.clearError()
+                            viewModel.dismissSignInPrompt()
+                        }
+                    )
+                }
             }
-        )
-    }
+        }
 
-    if (state.isAddressSheetOpen) {
-        QuickAddressPickerSheet(
-            addresses = state.addresses,
-            onSelectAddress = { viewModel.selectDefaultAddress(it) },
-            onAddAddressClick = {
-                viewModel.setAddressSheetOpen(false)
-                viewModel.navigateTo(AppPage.PROFILE_EDIT)
-            },
-            onDismiss = { viewModel.setAddressSheetOpen(false) }
-        )
-    }
+        // --- MODALS & SHEETS ---
 
-    state.selectedProduct?.let { product ->
-        ProductDetailDialog(
-            product = product,
-            quantityInCart = state.cartQuantityFor(product.id),
-            currentUserId = currentUserId,
-            reviews = state.selectedProductReviews,
-            isLoadingReviews = state.isLoadingReviews,
-            isBusy = state.isBusy,
-            onDismiss = { viewModel.closeProductDetail() },
-            onIncrement = { viewModel.incrementCart(product) },
-            onDecrement = { viewModel.decrementCart(product.id) },
-            onRequestQuote = { viewModel.openQuoteDialog(product) },
-            onSubmitReview = { rating, comment -> viewModel.submitProductReview(product, rating, comment) },
-            onDeleteReview = { viewModel.deleteProductReview(product.id) },
-            quoteRequestsEnabled = featureFlags.quoteRequestsEnabled,
-            productReviewsEnabled = featureFlags.productReviewsEnabled
-        )
-    }
+        if (state.isAiChatOpen && featureFlags.aiAssistantEnabled) {
+            AiChatBottomSheet(
+                state = state,
+                onDismiss = { viewModel.setAiChatOpen(false) },
+                onSendMessage = { viewModel.sendAiMessage(it) },
+                onRetry = { viewModel.retryLastAiMessage() },
+                onClearChat = { viewModel.clearAiChat() },
+                onOpenProduct = { product ->
+                    viewModel.setAiChatOpen(false)
+                    viewModel.openProductDetail(product)
+                },
+                onAddToCart = { product ->
+                    viewModel.incrementCart(product)
+                },
+                onReportMessage = { msgId, reason, details, excerpt ->
+                    viewModel.reportAiMessage(msgId, reason, details, excerpt)
+                },
+                onCancelGeneration = { viewModel.cancelActiveAiRequest() }
+            )
+        }
 
-    if (featureFlags.quoteRequestsEnabled) {
-        state.quoteProduct?.let { product ->
-            QuoteRequestDialog(
-                product = product,
-                defaultName = state.userProfile?.name.orEmpty(),
-                defaultEmail = state.userProfile?.email.orEmpty(),
-                defaultPhone = state.userProfile?.phone.orEmpty(),
-                isBusy = state.isBusy,
-                onDismiss = { viewModel.closeQuoteDialog() },
-                onSubmit = { name, email, phone, qty, notes ->
-                    viewModel.submitQuote(product, name, email, phone, qty, notes)
+        if (state.isCartSheetOpen) {
+            CartBottomSheet(
+                state = state,
+                onDismiss = { viewModel.setCartSheetOpen(false) },
+                onIncrement = { viewModel.incrementCart(it) },
+                onDecrement = { viewModel.decrementCart(it) },
+                onRemove = { viewModel.removeFromCart(it) },
+                onProceedCheckout = {
+                    viewModel.setCartSheetOpen(false)
+                    viewModel.navigateTo(AppPage.CHECKOUT)
                 }
             )
         }
-    }
 
-    state.activeInvoiceOrder?.let { order ->
-        val items = if (state.activeInvoiceItems.isNotEmpty()) {
-            state.activeInvoiceItems
-        } else if (state.lastConfirmedOrder?.id == order.id) {
-            state.lastConfirmedItems
-        } else {
-            emptyList()
+        if (state.isAddressSheetOpen) {
+            QuickAddressPickerSheet(
+                addresses = state.addresses,
+                isGuestMode = state.isGuestMode,
+                onSelectAddress = { viewModel.selectDefaultAddress(it) },
+                onAddAddressClick = {
+                    viewModel.setAddressSheetOpen(false)
+                    if (state.isGuestMode) {
+                        viewModel.requestSignInPrompt("Sign in with Google to save your home or office delivery addresses.")
+                    } else {
+                        viewModel.navigateTo(AppPage.PROFILE_EDIT)
+                    }
+                },
+                onDismiss = { viewModel.setAddressSheetOpen(false) }
+            )
         }
-        TaxInvoiceDialog(
-            order = order,
-            items = items,
-            onDismiss = { viewModel.closeInvoice() }
-        )
+
+        state.selectedProduct?.let { product ->
+            ProductDetailDialog(
+                product = product,
+                quantityInCart = state.cartQuantityFor(product.id),
+                isWishlisted = product.id in state.wishlistIds,
+                wishlistEnabled = featureFlags.wishlistEnabled,
+                currentUserId = currentUserId,
+                reviews = state.selectedProductReviews,
+                isLoadingReviews = state.isLoadingReviews,
+                isBusy = state.isBusy,
+                onDismiss = { viewModel.closeProductDetail() },
+                onIncrement = { viewModel.incrementCart(product) },
+                onDecrement = { viewModel.decrementCart(product.id) },
+                onToggleWishlist = { viewModel.toggleWishlist(product.id) },
+                onRequestQuote = { viewModel.openQuoteDialog(product) },
+                onSubmitReview = { rating, comment -> viewModel.submitProductReview(product, rating, comment) },
+                onDeleteReview = { viewModel.deleteProductReview(product.id) },
+                quoteRequestsEnabled = featureFlags.quoteRequestsEnabled,
+                productReviewsEnabled = featureFlags.productReviewsEnabled
+            )
+        }
+
+        if (featureFlags.quoteRequestsEnabled) {
+            state.quoteProduct?.let { product ->
+                QuoteRequestDialog(
+                    product = product,
+                    defaultName = state.userProfile?.name.orEmpty(),
+                    defaultEmail = state.userProfile?.email.orEmpty(),
+                    defaultPhone = state.userProfile?.phone.orEmpty(),
+                    isBusy = state.isBusy,
+                    onDismiss = { viewModel.closeQuoteDialog() },
+                    onSubmit = { name, email, phone, qty, notes ->
+                        viewModel.submitQuote(product, name, email, phone, qty, notes)
+                    }
+                )
+            }
+        }
+
+        state.activeInvoiceOrder?.let { order ->
+            val items = if (state.activeInvoiceItems.isNotEmpty()) {
+                state.activeInvoiceItems
+            } else if (state.lastConfirmedOrder?.id == order.id) {
+                state.lastConfirmedItems
+            } else {
+                emptyList()
+            }
+            TaxInvoiceDialog(
+                order = order,
+                items = items,
+                onDismiss = { viewModel.closeInvoice() }
+            )
+        }
     }
+}
+
+@Composable
+private fun OfflineStatusBanner() {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = SurfaceSoft,
+        border = BorderStroke(1.dp, BorderHairline),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .testTag("offline_status_banner")
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = Icons.Filled.CloudOff,
+                contentDescription = null,
+                tint = InkSecondary,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = "You appear to be offline — browsing cached catalog. Reconnect to place orders or chat with AI.",
+                style = MaterialTheme.typography.bodySmall,
+                color = InkSecondary
+            )
+        }
     }
 }
 
@@ -905,6 +1056,7 @@ private fun isDeviceOnline(context: Context): Boolean {
             ?: return true
         val activeNetwork = cm.activeNetwork ?: return false
         val capabilities = cm.getNetworkCapabilities(activeNetwork) ?: return false
-        capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
     }.getOrDefault(true)
 }

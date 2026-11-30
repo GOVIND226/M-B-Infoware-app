@@ -60,7 +60,8 @@ data class AuthFlowUiState(
     val sessionNotice: String? = null,
     val errorMessage: String? = null,
     val isNetworkError: Boolean = false,
-    val activeUserId: String? = null
+    val activeUserId: String? = null,
+    val isGuestBrowsing: Boolean = false
 )
 
 /**
@@ -73,12 +74,6 @@ interface AuthSessionValidator {
 
 /**
  * Production session validator backed by FirebaseAuth.
- *
- * - Returns [SessionValidationResult.UNAUTHENTICATED] when no signed-in user exists.
- * - Verifies the active ID token for returning users so revoked, disabled, or expired sessions
- *   are cleared and redirected to authentication instead of entering the store.
- * - Preserves cached sessions ([SessionValidationResult.VALID_OFFLINE_CACHED]) when the device
- *   is offline so returning users are not falsely signed out due to lack of connectivity.
  */
 class FirebaseAuthSessionValidator(
     private val authProvider: () -> FirebaseAuth = { Firebase.auth }
@@ -107,8 +102,6 @@ class FirebaseAuthSessionValidator(
                 isConnectivityError(e) -> SessionValidationResult.VALID_OFFLINE_CACHED
 
                 else -> {
-                    // Fail safely: if Firebase still holds a local user and the error is transient,
-                    // allow cached entry rather than causing spurious logouts.
                     if (auth.currentUser != null) {
                         SessionValidationResult.VALID_OFFLINE_CACHED
                     } else {
@@ -177,13 +170,8 @@ class FirebaseAuthSessionValidator(
 }
 
 /**
- * Pure, deterministic state machine governing Splash -> Welcome -> Authentication Selection -> Store.
- *
- * Guarantees:
- * - Fresh installations never auto-trigger Google Sign-In; they always land on Welcome first.
- * - Valid returning sessions bypass Welcome and Authentication Selection directly into Store.
- * - Expired or revoked sessions redirect directly to Authentication Selection with a clear notice.
- * - Concurrent/duplicate sign-in taps are atomically blocked while an auth request is in flight.
+ * Pure, deterministic state machine governing Splash -> Welcome -> Authentication Selection -> Store
+ * (supporting both authenticated users and Google-Play-compliant Guest Mode browsing).
  */
 class AuthFlowController(
     initialUserId: String? = null
@@ -225,6 +213,7 @@ class AuthFlowController(
                 isSessionCheckComplete = true,
                 pendingDestinationAfterSplash = targetAfterSplash,
                 activeUserId = if (targetAfterSplash == AuthEntryDestination.STORE) userId else null,
+                isGuestBrowsing = false,
                 canNavigateBackToWelcome = true,
                 sessionNotice = notice,
                 errorMessage = null,
@@ -263,9 +252,23 @@ class AuthFlowController(
     }
 
     /**
-     * Handles system/UI back press on the authentication selection screen.
-     * Returns true if back navigation was handled within the auth flow.
+     * Enters the storefront in Guest Mode (browsing products, reviews, and store info without signing in).
      */
+    fun onContinueAsGuest() {
+        signInInFlight.set(false)
+        _state.update {
+            it.copy(
+                destination = AuthEntryDestination.STORE,
+                isAuthInProgress = false,
+                activeUserId = null,
+                isGuestBrowsing = true,
+                sessionNotice = null,
+                errorMessage = null,
+                isNetworkError = false
+            )
+        }
+    }
+
     fun onBackFromAuthSelection(): Boolean {
         val current = _state.value
         if (current.destination != AuthEntryDestination.AUTH_SELECTION) return false
@@ -282,10 +285,6 @@ class AuthFlowController(
         return true
     }
 
-    /**
-     * Atomically begins an interactive authentication flow.
-     * Returns false if a sign-in request is already in progress (preventing duplicate flows).
-     */
     fun tryBeginSignIn(): Boolean {
         if (!signInInFlight.compareAndSet(false, true)) return false
         _state.update {
@@ -305,6 +304,7 @@ class AuthFlowController(
                 destination = AuthEntryDestination.STORE,
                 isAuthInProgress = false,
                 activeUserId = userId,
+                isGuestBrowsing = false,
                 sessionNotice = null,
                 errorMessage = null,
                 isNetworkError = false
@@ -341,6 +341,7 @@ class AuthFlowController(
                 destination = AuthEntryDestination.AUTH_SELECTION,
                 isAuthInProgress = false,
                 activeUserId = null,
+                isGuestBrowsing = false,
                 canNavigateBackToWelcome = true,
                 sessionNotice = SIGNED_OUT_NOTICE,
                 errorMessage = null,
@@ -350,7 +351,7 @@ class AuthFlowController(
     }
 
     /**
-     * Synchronizes unexpected mid-session auth revocation or external sign-out while in STORE.
+     * Synchronizes unexpected mid-session auth revocation or external sign-in while in STORE.
      */
     fun onExternalAuthStateChanged(userId: String?) {
         _state.update { current ->
@@ -358,18 +359,30 @@ class AuthFlowController(
                 return@update current
             }
             if (userId.isNullOrBlank()) {
+                if (current.isGuestBrowsing) {
+                    return@update current
+                }
                 signInInFlight.set(false)
                 current.copy(
                     destination = AuthEntryDestination.AUTH_SELECTION,
                     isAuthInProgress = false,
                     activeUserId = null,
+                    isGuestBrowsing = false,
                     canNavigateBackToWelcome = true,
                     sessionNotice = SESSION_EXPIRED_NOTICE,
                     errorMessage = null,
                     isNetworkError = false
                 )
-            } else if (userId != current.activeUserId) {
-                current.copy(activeUserId = userId)
+            } else if (userId != current.activeUserId || current.isGuestBrowsing) {
+                signInInFlight.set(false)
+                current.copy(
+                    activeUserId = userId,
+                    isGuestBrowsing = false,
+                    isAuthInProgress = false,
+                    sessionNotice = null,
+                    errorMessage = null,
+                    isNetworkError = false
+                )
             } else {
                 current
             }
@@ -388,16 +401,14 @@ class AuthFlowController(
         const val SESSION_EXPIRED_NOTICE =
             "Your session has expired. Please sign in again to continue."
         const val SIGNED_OUT_NOTICE =
-            "You have been signed out. Sign in whenever you're ready to continue."
+            "You have been signed out. Sign in whenever you're ready, or browse as guest."
         const val SIGN_IN_CANCELLED_MESSAGE =
             "Sign-in was cancelled. Tap Continue with Google whenever you're ready."
     }
 }
 
 /**
- * Configuration-change-safe ViewModel hosting [AuthFlowController] so rotation or system theme/font
- * updates preserve the current Splash/Welcome/Auth/Store state without replaying splash or duplicating
- * startup session validation.
+ * Configuration-change-safe ViewModel hosting [AuthFlowController].
  */
 class AuthEntryViewModel : ViewModel() {
     private val validator: AuthSessionValidator = FirebaseAuthSessionValidator()

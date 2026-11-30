@@ -672,6 +672,7 @@ object AiErrorClassifier {
         val shortAppCheck = when (appCheckStatus) {
             "DEBUG_WITH_INTENT_TOKEN" -> "DBG_TOK"
             "DEBUG_WITHOUT_INTENT_TOKEN" -> "DBG_NOTOK"
+            "RELEASE_PLAY_INTEGRITY_CONFIGURED" -> "REL_PLAY"
             "RELEASE_RECAPTCHA_CONFIGURED" -> "REL_RECAP"
             "RELEASE_MISSING_SITE_KEY" -> "REL_NOKEY"
             "RELEASE_BLANK_SITE_KEY" -> "REL_BLANKKEY"

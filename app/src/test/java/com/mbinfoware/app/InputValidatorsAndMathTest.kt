@@ -1,6 +1,8 @@
 package com.mbinfoware.app
 
 import com.mbinfoware.app.data.model.CartEntry
+import com.mbinfoware.app.data.model.DefaultCatalogSeeds
+import com.mbinfoware.app.data.model.DeliveryZone
 import com.mbinfoware.app.data.model.InputValidators
 import com.mbinfoware.app.data.model.Product
 import org.junit.Assert.assertEquals
@@ -31,7 +33,6 @@ class InputValidatorsAndMathTest {
         assertFalse(InputValidators.isValidPhone("12345"))
         assertFalse(InputValidators.isValidPhone("1".repeat(26)))
 
-        // Optional phone permits blank, rejects malformed non-blank
         assertTrue(InputValidators.isValidOptionalPhone(""))
         assertTrue(InputValidators.isValidOptionalPhone("   "))
         assertTrue(InputValidators.isValidOptionalPhone("+91 9876543210"))
@@ -81,6 +82,23 @@ class InputValidatorsAndMathTest {
     }
 
     @Test
+    fun deliveryZoneAndOptionalGstinValidators_classifyCorrectly() {
+        assertEquals(DeliveryZone.EXPRESS_LOCAL, InputValidators.classifyPincode("363002"))
+        assertEquals(DeliveryZone.EXPRESS_LOCAL, InputValidators.classifyPincode("363001"))
+        assertEquals(DeliveryZone.GUJARAT_COURIER, InputValidators.classifyPincode("380001"))
+        assertEquals(DeliveryZone.PAN_INDIA_COURIER, InputValidators.classifyPincode("400001"))
+        assertEquals(DeliveryZone.INVALID, InputValidators.classifyPincode("123"))
+        assertEquals(DeliveryZone.INVALID, InputValidators.classifyPincode("000000"))
+
+        assertTrue(InputValidators.isValidOptionalGstin(""))
+        assertTrue(InputValidators.isValidOptionalGstin("   "))
+        assertTrue(InputValidators.isValidOptionalGstin("24ABCDE1234F1Z5"))
+        assertTrue(InputValidators.isValidOptionalGstin("24abcde1234f1z5"))
+        assertFalse(InputValidators.isValidOptionalGstin("24XXXXX1234X1ZX")) // invalid: 5th group has 'X' instead of digit!
+        assertFalse(InputValidators.isValidOptionalGstin("INVALID123"))
+    }
+
+    @Test
     fun checkoutServiceQuoteContactValidators_enforceEnumsAndLengths() {
         assertTrue(
             InputValidators.isValidCheckoutInput(
@@ -123,7 +141,19 @@ class InputValidatorsAndMathTest {
                 email = "rajesh@example.com",
                 deviceModel = "HP M1005",
                 issueDescription = "Paper jam on feeder roller",
-                priority = "Urgent"
+                priority = "Urgent",
+                serialNumber = "CNB9123456"
+            )
+        )
+        assertFalse(
+            InputValidators.isValidServiceTicketInput(
+                customerName = "Rajesh",
+                phone = "9876543210",
+                email = "rajesh@example.com",
+                deviceModel = "HP M1005",
+                issueDescription = "Paper jam on feeder roller",
+                priority = "Urgent",
+                serialNumber = "X".repeat(65)
             )
         )
         assertFalse(
@@ -164,45 +194,53 @@ class InputValidatorsAndMathTest {
     }
 
     @Test
-    fun orderTotals_calculatesExactGstAndShippingThreshold() {
+    fun orderTotals_reverseExtractsExactInclusiveGstWithoutExceedingListedPriceOrViolatingFirestoreRules() {
         // Empty cart
         val emptyTotals = InputValidators.calculateOrderTotals(emptyList())
+        assertEquals(0L, emptyTotals.grossItemsTotal)
         assertEquals(0L, emptyTotals.subtotal)
         assertEquals(0L, emptyTotals.gst)
         assertEquals(0L, emptyTotals.shipping)
         assertEquals(0L, emptyTotals.total)
         assertEquals(0L, emptyTotals.itemsCount)
 
-        // Below ₹5,000 threshold -> ₹149 shipping + 18% GST
+        // Dell 65W Adapter (₹2,899 GST-inclusive): taxable ₹2,457 + GST ₹442 = ₹2,899 + ₹149 shipping = ₹3,048
         val lowCart = listOf(
             CartEntry(productId = "dell_65w", price = 2899L, mrp = 3699L, quantity = 1L)
         )
         val lowTotals = InputValidators.calculateOrderTotals(lowCart)
-        assertEquals(2899L, lowTotals.subtotal)
-        assertEquals(522L, lowTotals.gst)
+        assertEquals(2899L, lowTotals.grossItemsTotal)
+        assertEquals(2457L, lowTotals.subtotal)
+        assertEquals(442L, lowTotals.gst)
+        assertEquals(221L, lowTotals.cgst)
+        assertEquals(221L, lowTotals.sgst)
         assertEquals(149L, lowTotals.shipping)
-        assertEquals(3570L, lowTotals.total)
+        assertEquals(3048L, lowTotals.total)
         assertEquals(1L, lowTotals.itemsCount)
 
-        // At exact ₹5,000 threshold -> FREE shipping + 18% GST
-        val boundaryCart = listOf(
-            CartEntry(productId = "item_a", price = 2500L, mrp = 3000L, quantity = 2L)
+        // Logitech MX Master 3S (₹8,495 GST-inclusive, MRP ₹9,995): taxable ₹7,199 >= ₹5,000 -> FREE shipping -> ₹8,495!
+        val mxCart = listOf(
+            CartEntry(productId = "logitech_mx_master_3s", price = 8495L, mrp = 9995L, quantity = 1L)
         )
-        val boundaryTotals = InputValidators.calculateOrderTotals(boundaryCart)
-        assertEquals(5000L, boundaryTotals.subtotal)
-        assertEquals(900L, boundaryTotals.gst)
-        assertEquals(0L, boundaryTotals.shipping)
-        assertEquals(5900L, boundaryTotals.total)
-        assertEquals(2L, boundaryTotals.itemsCount)
+        val mxTotals = InputValidators.calculateOrderTotals(mxCart)
+        assertEquals(8495L, mxTotals.grossItemsTotal)
+        assertEquals(7199L, mxTotals.subtotal)
+        assertEquals(1296L, mxTotals.gst)
+        assertEquals(0L, mxTotals.shipping)
+        assertEquals(8495L, mxTotals.total)
+        assertTrue("Final total must never exceed MRP when shipping is free", mxTotals.total <= 9995L)
 
-        // Verify Firestore rule GST rounding formula holds for every test subtotal
-        for (subtotal in listOf(1L, 99L, 499L, 2899L, 4999L, 5000L, 13499L, 21999L, 123456L)) {
-            val totals = InputValidators.calculateOrderTotals(listOf(CartEntry(price = subtotal, mrp = subtotal, quantity = 1L)))
+        // Every catalog seed product + edge amounts MUST satisfy Firestore's strict 18% GST & total equation!
+        val testGrossPrices = DefaultCatalogSeeds.products.map { it.price } +
+            listOf(99L, 499L, 2899L, 4999L, 5900L, 13499L, 21999L, 123456L)
+        for (gross in testGrossPrices) {
+            val totals = InputValidators.calculateOrderTotals(listOf(CartEntry(price = gross, mrp = gross, quantity = 1L)))
             assertTrue(
-                "GST check failed for subtotal=$subtotal",
-                (subtotal * 18 - 50) <= totals.gst * 100 && totals.gst * 100 <= (subtotal * 18 + 50)
+                "Firestore GST rule check failed for gross=$gross (subtotal=${totals.subtotal}, gst=${totals.gst})",
+                (totals.subtotal * 18 - 50) <= totals.gst * 100 && totals.gst * 100 <= (totals.subtotal * 18 + 50)
             )
             assertEquals(totals.subtotal + totals.gst + totals.shipping, totals.total)
+            assertEquals(totals.gst, totals.cgst + totals.sgst)
         }
     }
 

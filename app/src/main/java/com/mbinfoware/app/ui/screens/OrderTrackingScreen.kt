@@ -2,6 +2,7 @@ package com.mbinfoware.app.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,11 +15,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Login
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.AlertDialog
@@ -34,17 +37,25 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.mbinfoware.app.data.model.OrderRecord
+import com.mbinfoware.app.data.model.QuoteRequest
 import com.mbinfoware.app.data.model.formatInr
 import com.mbinfoware.app.data.model.formatTimestamp
 import com.mbinfoware.app.ui.theme.ActionGreen
@@ -67,81 +78,197 @@ import com.mbinfoware.app.ui.viewmodel.StoreUiState
 fun OrderTrackingScreen(
     state: StoreUiState,
     onOpenInvoice: (OrderRecord) -> Unit,
-    onCancelOrder: (String) -> Unit
+    onCancelOrder: (String) -> Unit,
+    onRequestSignIn: () -> Unit = {}
 ) {
-    var orderPendingCancel by remember { mutableStateOf<OrderRecord?>(null) }
+    var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+    var pendingCancelOrderId by rememberSaveable { mutableStateOf<String?>(null) }
+    val orderPendingCancel = remember(pendingCancelOrderId, state.orders) {
+        state.orders.firstOrNull { it.id == pendingCancelOrderId }
+    }
 
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(CanvasBg),
-        contentPadding = PaddingValues(
-            start = 18.dp,
-            end = 18.dp,
-            top = 16.dp,
-            bottom = if (state.cartCount > 0) 114.dp else 32.dp
-        ),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
-    ) {
-        item {
-            Column {
-                Text(
-                    text = "My Orders",
-                    style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold),
-                    color = InkPrimary
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = "Track your delivery and view your GST bills anytime.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = InkSecondary
-                )
-            }
-        }
-
-        if (state.orders.isEmpty()) {
+    Box(modifier = Modifier.fillMaxSize().background(CanvasBg), contentAlignment = Alignment.TopCenter) {
+        LazyColumn(
+            modifier = Modifier
+                .widthIn(max = 680.dp)
+                .fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = 18.dp,
+                end = 18.dp,
+                top = 16.dp,
+                bottom = if (state.cartCount > 0) 114.dp else 84.dp
+            ),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
             item {
-                Surface(
-                    shape = RoundedCornerShape(22.dp),
-                    color = SurfaceWhite,
-                    border = BorderStroke(1.dp, BorderHairline),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(28.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Text(
-                            text = "You haven't placed an order yet",
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                            color = InkPrimary,
-                            textAlign = TextAlign.Center
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = "Once you order a printer, ink, or accessory from the Shop, you can track it right here.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = InkSecondary,
-                            textAlign = TextAlign.Center
-                        )
-                    }
+                Column {
+                    Text(
+                        text = "Orders & Bulk Quotes",
+                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold),
+                        color = InkPrimary
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "Track your deliveries, itemized bills, and custom bulk price requests.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = InkSecondary
+                    )
                 }
             }
-        } else {
-            items(state.orders, key = { it.id }) { order ->
-                OrderTrackCard(
-                    order = order,
-                    isBusy = state.isBusy,
-                    onOpenInvoice = { onOpenInvoice(order) },
-                    onCancelOrder = { orderPendingCancel = order }
-                )
+
+            if (state.isGuestMode) {
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(22.dp),
+                        color = SurfaceWhite,
+                        border = BorderStroke(1.dp, BorderHairline),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(26.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Text(
+                                text = "Sign in to view your orders & quotes",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                color = InkPrimary,
+                                textAlign = TextAlign.Center
+                            )
+                            Text(
+                                text = "Your order tracking, downloadable bills, and office quote requests sync automatically with your Google account.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = InkSecondary,
+                                textAlign = TextAlign.Center
+                            )
+                            Button(
+                                onClick = onRequestSignIn,
+                                shape = RoundedCornerShape(14.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = BrandBlue, contentColor = Color.White),
+                                modifier = Modifier.fillMaxWidth().height(50.dp).testTag("orders_guest_sign_in_button")
+                            ) {
+                                Icon(Icons.AutoMirrored.Filled.Login, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Sign In with Google", fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            } else {
+                // 2-Tab Segment Control: Orders | Bulk Quotes
+                item {
+                    val tabLabels = listOf("Orders (${state.orders.size})", "Bulk Quotes (${state.quotes.size})")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        tabLabels.forEachIndexed { index, label ->
+                            val isSelected = selectedTab == index
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (isSelected) BrandBlue else SurfaceWhite,
+                                border = BorderStroke(1.dp, if (isSelected) BrandBlue else BorderHairline),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .semantics { selected = isSelected }
+                                    .clickable(role = Role.Tab) { selectedTab = index }
+                                    .testTag("orders_tab_$index")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                        color = if (isSelected) Color.White else InkPrimary
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (selectedTab == 0) {
+                    if (state.orders.isEmpty()) {
+                        item {
+                            Surface(
+                                shape = RoundedCornerShape(22.dp),
+                                color = SurfaceWhite,
+                                border = BorderStroke(1.dp, BorderHairline),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(28.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Text(
+                                        text = "You haven't placed an order yet",
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = InkPrimary,
+                                        textAlign = TextAlign.Center
+                                    )
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Text(
+                                        text = "Once you order a printer, ink, or accessory from the Shop, you can track it right here.",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = InkSecondary,
+                                        textAlign = TextAlign.Center
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        items(state.orders, key = { it.id }) { order ->
+                            OrderTrackCard(
+                                order = order,
+                                isBusy = state.isBusy,
+                                onOpenInvoice = { onOpenInvoice(order) },
+                                onCancelOrder = { pendingCancelOrderId = order.id }
+                            )
+                        }
+                    }
+                } else {
+                    if (state.quotes.isEmpty()) {
+                        item {
+                            Surface(
+                                shape = RoundedCornerShape(22.dp),
+                                color = SurfaceWhite,
+                                border = BorderStroke(1.dp, BorderHairline),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(28.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Text(
+                                        text = "No bulk quote requests yet",
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = InkPrimary,
+                                        textAlign = TextAlign.Center
+                                    )
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Text(
+                                        text = "Need 5+ units for your office, bank, or school? Tap 'Bulk Price' on any product to get special pricing.",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = InkSecondary,
+                                        textAlign = TextAlign.Center
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        items(state.quotes, key = { it.id }) { quote ->
+                            QuoteTrackCard(quote = quote)
+                        }
+                    }
+                }
             }
         }
     }
 
     orderPendingCancel?.let { pending ->
         AlertDialog(
-            onDismissRequest = { orderPendingCancel = null },
+            onDismissRequest = { pendingCancelOrderId = null },
             containerColor = SurfaceWhite,
             title = {
                 Text(
@@ -161,7 +288,7 @@ fun OrderTrackingScreen(
                 Button(
                     onClick = {
                         val id = pending.id
-                        orderPendingCancel = null
+                        pendingCancelOrderId = null
                         onCancelOrder(id)
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = DangerRed, contentColor = Color.White),
@@ -172,13 +299,76 @@ fun OrderTrackingScreen(
             },
             dismissButton = {
                 TextButton(
-                    onClick = { orderPendingCancel = null },
+                    onClick = { pendingCancelOrderId = null },
                     modifier = Modifier.testTag("keep_order_button")
                 ) {
                     Text("Keep Order", color = InkSecondary, fontWeight = FontWeight.SemiBold)
                 }
             }
         )
+    }
+}
+
+@Composable
+private fun QuoteTrackCard(quote: QuoteRequest) {
+    Card(
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(containerColor = SurfaceWhite),
+        border = BorderStroke(1.dp, BorderHairline),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = quote.productName,
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = InkPrimary
+                    )
+                    Text(
+                        text = "Quantity: ${quote.quantity} unit(s) • ${formatTimestamp(quote.createdAt)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = InkMuted
+                    )
+                }
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = when (quote.status) {
+                        "Quoted" -> ActionGreenSoft
+                        "Closed" -> SurfaceSoft
+                        else -> BrandBlueSoft
+                    }
+                ) {
+                    Text(
+                        text = quote.status,
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                        color = when (quote.status) {
+                            "Quoted" -> ActionGreen
+                            "Closed" -> InkSecondary
+                            else -> BrandBlue
+                        },
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                    )
+                }
+            }
+            if (!quote.notes.isNullOrBlank()) {
+                Text(
+                    text = "Notes: ${quote.notes}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = InkSecondary
+                )
+            }
+            Text(
+                text = "Our B2B team reaches out on ${quote.phone} / WhatsApp with itemized bulk pricing.",
+                style = MaterialTheme.typography.labelSmall,
+                color = InkMuted
+            )
+        }
     }
 }
 
@@ -238,7 +428,6 @@ private fun OrderTrackCard(
                 }
             }
 
-            // Easy-to-Read 4-Step Visual Progress
             if (order.status != "Cancelled") {
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
@@ -247,7 +436,12 @@ private fun OrderTrackCard(
                 ) {
                     steps.forEachIndexed { idx, (_, displayLabel) ->
                         val reached = currentStepIndex >= idx
-                        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.weight(1f)) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier
+                                .weight(1f)
+                                .semantics { stateDescription = if (reached) "Completed" else "Pending" }
+                        ) {
                             Surface(
                                 shape = CircleShape,
                                 color = if (reached) ActionGreen else SurfaceSoft,

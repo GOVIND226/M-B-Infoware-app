@@ -8,7 +8,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -17,6 +16,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -41,8 +41,10 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.OutlinedFlag
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -55,8 +57,10 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -64,6 +68,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -71,13 +76,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mbinfoware.app.data.ai.AiChatMessage
 import com.mbinfoware.app.data.ai.AiChatUiState
+import com.mbinfoware.app.data.model.InputValidators
 import com.mbinfoware.app.data.model.Product
 import com.mbinfoware.app.data.model.formatInr
 import com.mbinfoware.app.data.model.formatTimestamp
@@ -170,15 +176,16 @@ fun AiChatBottomSheet(
     onClearChat: () -> Unit,
     onOpenProduct: (Product) -> Unit,
     onAddToCart: (Product) -> Unit,
+    onReportMessage: (messageId: String, reason: String, details: String, excerpt: String) -> Unit = { _, _, _, _ -> },
     onCancelGeneration: (() -> Unit)? = null
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var draftMessage by remember { mutableStateOf("") }
+    var draftMessage by rememberSaveable { mutableStateOf("") }
+    var reportingMessage by remember { mutableStateOf<AiChatMessage?>(null) }
     val listState = rememberLazyListState()
     val isGenerating = state.aiChatState is AiChatUiState.Loading || state.aiChatState is AiChatUiState.Streaming
     val productsById = remember(state.products) { state.products.associateBy { it.id } }
 
-    // Track whether the viewport is near the latest message so streaming never hijacks manual scrollback.
     val isNearBottom by remember(listState) {
         derivedStateOf {
             val layoutInfo = listState.layoutInfo
@@ -196,7 +203,6 @@ fun AiChatBottomSheet(
         }
     }
 
-    // Smoothly scroll when a new message arrives or loading/error cards appear.
     LaunchedEffect(state.aiMessages.size, state.aiChatState is AiChatUiState.Loading, state.aiChatState is AiChatUiState.Error) {
         val lastIndex = listState.layoutInfo.totalItemsCount - 1
         if (lastIndex >= 0 && isNearBottom) {
@@ -204,7 +210,6 @@ fun AiChatBottomSheet(
         }
     }
 
-    // During streaming updates, snap without restarting animations on every flushed batch.
     val streamingLength = (state.aiChatState as? AiChatUiState.Streaming)?.text?.length ?: 0
     LaunchedEffect(streamingLength) {
         if (streamingLength > 0 && isNearBottom) {
@@ -213,6 +218,16 @@ fun AiChatBottomSheet(
                 listState.scrollToItem(lastIndex, scrollOffset = Int.MAX_VALUE / 4)
             }
         }
+    }
+
+    reportingMessage?.let { targetMsg ->
+        ReportAiResponseDialog(
+            onDismiss = { reportingMessage = null },
+            onSubmit = { reason, details ->
+                onReportMessage(targetMsg.id, reason, details, targetMsg.text.take(480))
+                reportingMessage = null
+            }
+        )
     }
 
     ModalBottomSheet(
@@ -259,7 +274,7 @@ fun AiChatBottomSheet(
                         color = InkPrimary
                     )
                     Text(
-                        text = "History saved • Live catalog & order status",
+                        text = "Live catalog & order status • GST-inclusive prices",
                         style = MaterialTheme.typography.labelMedium,
                         color = InkSecondary
                     )
@@ -305,7 +320,6 @@ fun AiChatBottomSheet(
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                // Welcome card + Quick starter questions
                 item(key = "welcome_header") {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Surface(
@@ -322,7 +336,7 @@ fun AiChatBottomSheet(
                                 )
                                 Spacer(modifier = Modifier.height(4.dp))
                                 Text(
-                                    text = "Ask about any printer, toner, charger, live price, Cash on Delivery, repairs, or your recent orders.",
+                                    text = "Ask about any printer, toner, charger, GST-inclusive price, Cash on Delivery, repairs, or your recent orders.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = InkSecondary
                                 )
@@ -362,11 +376,11 @@ fun AiChatBottomSheet(
                                         shape = RoundedCornerShape(50),
                                         color = BrandBlueSoft,
                                         border = BorderStroke(1.dp, BrandBlueBorder),
-                                        modifier = Modifier.height(42.dp)
+                                        modifier = Modifier.defaultMinSize(minHeight = 48.dp)
                                     ) {
                                         Box(
                                             contentAlignment = Alignment.Center,
-                                            modifier = Modifier.padding(horizontal = 14.dp)
+                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
                                         ) {
                                             Text(
                                                 text = prompt,
@@ -394,7 +408,8 @@ fun AiChatBottomSheet(
                         message = msg,
                         matchedProducts = matchedProducts,
                         onOpenProduct = onOpenProduct,
-                        onAddToCart = onAddToCart
+                        onAddToCart = onAddToCart,
+                        onReportMessage = { reportingMessage = msg }
                     )
                 }
 
@@ -465,7 +480,7 @@ fun AiChatBottomSheet(
                                     shape = RoundedCornerShape(12.dp),
                                     border = BorderStroke(1.dp, DangerBorder),
                                     modifier = Modifier
-                                        .height(44.dp)
+                                        .height(48.dp)
                                         .testTag("ai_chat_retry_button")
                                 ) {
                                     Icon(
@@ -485,12 +500,23 @@ fun AiChatBottomSheet(
 
             HorizontalDivider(color = BorderHairline)
 
+            // AI Accuracy & Moderation Disclosure
+            Text(
+                text = "AI can make mistakes. Final prices & stock are verified at Checkout. Tap Flag on any reply to report.",
+                style = MaterialTheme.typography.labelSmall,
+                color = InkMuted,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(SurfaceWhite)
+                    .padding(horizontal = 16.dp, vertical = 4.dp)
+            )
+
             // Bottom Input Bar
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(SurfaceWhite)
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -569,12 +595,13 @@ private fun ChatMessageBubble(
     message: AiChatMessage,
     matchedProducts: List<Product>,
     onOpenProduct: (Product) -> Unit,
-    onAddToCart: (Product) -> Unit
+    onAddToCart: (Product) -> Unit,
+    onReportMessage: () -> Unit
 ) {
     Column(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = if (message.isUser) Alignment.End else Alignment.Start,
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Surface(
             shape = RoundedCornerShape(
@@ -595,17 +622,51 @@ private fun ChatMessageBubble(
             )
         }
 
-        if (!message.isStreaming && message.createdAt != null) {
-            val formattedTime = remember(message.createdAt) { formatTimestamp(message.createdAt) }
-            Text(
-                text = formattedTime,
-                style = MaterialTheme.typography.labelSmall,
-                color = InkMuted,
+        if (!message.isStreaming) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.padding(horizontal = 4.dp)
-            )
+            ) {
+                if (message.createdAt != null) {
+                    val formattedTime = remember(message.createdAt) { formatTimestamp(message.createdAt) }
+                    Text(
+                        text = formattedTime,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = InkMuted
+                    )
+                }
+                if (!message.isUser) {
+                    Surface(
+                        onClick = onReportMessage,
+                        shape = RoundedCornerShape(50),
+                        color = Color.Transparent,
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = 32.dp)
+                            .testTag("report_ai_msg_${message.id}")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.OutlinedFlag,
+                                contentDescription = "Report AI response",
+                                tint = InkMuted,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = "Report",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = InkMuted
+                            )
+                        }
+                    }
+                }
+            }
         }
 
-        // Clickable inline product recommendations when Gemini mentions catalog items
         if (!message.isUser && !message.isStreaming && matchedProducts.isNotEmpty()) {
             matchedProducts.forEach { product ->
                 Surface(
@@ -615,14 +676,15 @@ private fun ChatMessageBubble(
                     modifier = Modifier
                         .fillMaxWidth(0.92f)
                         .clip(RoundedCornerShape(16.dp))
-                        .clickable { onOpenProduct(product) }
+                        .clickable(role = Role.Button) { onOpenProduct(product) }
                 ) {
                     Row(
                         modifier = Modifier.padding(10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Image(
-                            painter = painterResource(id = productDrawableForKey(product.imageKey)),
+                        ProductCatalogImage(
+                            imageKey = product.imageKey,
+                            imageUrl = product.imageUrl,
                             contentDescription = product.name,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier
@@ -655,8 +717,8 @@ private fun ChatMessageBubble(
                                 contentColor = ActionGreen
                             ),
                             border = BorderStroke(1.dp, ActionGreenBorder),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                            modifier = Modifier.height(40.dp)
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                            modifier = Modifier.height(48.dp)
                         ) {
                             Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(2.dp))
@@ -667,4 +729,78 @@ private fun ChatMessageBubble(
             }
         }
     }
+}
+
+@Composable
+private fun ReportAiResponseDialog(
+    onDismiss: () -> Unit,
+    onSubmit: (reason: String, details: String) -> Unit
+) {
+    val reasons = remember { InputValidators.ALLOWED_AI_REPORT_REASONS.toList() }
+    var selectedReason by rememberSaveable { mutableStateOf(reasons.first()) }
+    var details by rememberSaveable { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = "Report AI Response",
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                color = InkPrimary
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Help us keep M B Infoware Assistant accurate and safe. Why are you flagging this response?",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = InkSecondary
+                )
+                reasons.forEach { reason ->
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable(role = Role.RadioButton) { selectedReason = reason }
+                            .padding(vertical = 4.dp)
+                    ) {
+                        RadioButton(
+                            selected = selectedReason == reason,
+                            onClick = { selectedReason = reason }
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = reason,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = InkPrimary
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = details,
+                    onValueChange = { if (it.length <= 500) details = it },
+                    label = { Text("Optional details") },
+                    maxLines = 3,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onSubmit(selectedReason, details.trim()) },
+                colors = ButtonDefaults.buttonColors(containerColor = BrandBlue, contentColor = Color.White),
+                modifier = Modifier.testTag("confirm_report_ai_button")
+            ) {
+                Text("Submit Report", fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel", color = InkSecondary)
+            }
+        },
+        containerColor = SurfaceWhite
+    )
 }

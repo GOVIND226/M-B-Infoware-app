@@ -26,8 +26,27 @@ object BusinessInfo {
     const val CITY = "Surendranagar"
     const val STATE = "Gujarat"
     const val PINCODE = "363002"
-    const val GSTIN = "24XXXXX1234X1ZX"
+
+    /**
+     * Paste M B Infoware's verified 15-character Gujarat GSTIN (e.g. "24ABCDE1234F1Z5") here
+     * before publishing to Google Play. While blank, bills display as GST-inclusive Retail Bills
+     * without printing a placeholder GSTIN.
+     */
+    const val GSTIN = ""
+    private val GSTIN_REGEX = Regex("^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$")
+    val hasVerifiedGstin: Boolean
+        get() = GSTIN_REGEX.matches(GSTIN.trim().uppercase(Locale.ROOT))
+
     const val MAPS_QUERY = "M B Infoware, Mega Mall, Milan Cinema Road, Surendranagar, Gujarat 363002"
+    const val PRIVACY_POLICY_URL = "https://gen-lang-client-0119804476.web.app/privacy-policy.html"
+    const val TERMS_URL = "https://gen-lang-client-0119804476.web.app/terms.html"
+    const val DELETE_ACCOUNT_WEB_URL = "https://gen-lang-client-0119804476.web.app/delete-account.html"
+
+    fun defaultHsnForCategory(category: String): String = when {
+        category.equals("Printers", ignoreCase = true) -> "8443"
+        category.equals("Toner & Ink", ignoreCase = true) -> "8443"
+        else -> "8471"
+    }
 }
 
 enum class AppPage {
@@ -42,7 +61,9 @@ enum class AppPage {
     ORDER_CONFIRMATION,
     ABOUT,
     CONTACT,
-    FAQ
+    FAQ,
+    PRIVACY_POLICY,
+    TERMS
 }
 
 @Keep
@@ -60,9 +81,11 @@ data class Product(
     val dispatchLabel: String = "25 MINS",
     val description: String = "",
     val imageKey: String = "canon_printer",
+    val imageUrl: String = "",
+    val hsnCode: String = "",
     val featured: Boolean = false,
     val active: Boolean = true,
-    val rating: Double = 4.7,
+    val rating: Double = 0.0,
     val reviewCount: Long = 0L,
     val specs: List<String> = emptyList(),
     val searchTokens: List<String> = emptyList(),
@@ -71,6 +94,9 @@ data class Product(
 ) {
     val discountPercent: Int
         get() = if (mrp > price && mrp > 0L) (((mrp - price) * 100) / mrp).toInt() else 0
+
+    val effectiveHsnCode: String
+        get() = hsnCode.ifBlank { BusinessInfo.defaultHsnForCategory(category) }
 
     fun matchesSearchQuery(rawQuery: String): Boolean {
         val clean = rawQuery.trim().lowercase(Locale.ROOT)
@@ -104,13 +130,11 @@ fun buildProductSearchTokens(
         .filter { it.length >= 2 }
         .toList()
 
-    // 1. Prioritize all full words + hyphen-collapsed variants (e.g., "wi-fi" -> "wifi", "usb-c" -> "usbc")
     for (word in allWords + hyphenCollapsed) {
         tokens.add(word)
         if (tokens.size >= 30) return tokens.take(30)
     }
 
-    // 2. Add prefixes (2..5 chars) for name and SKU words to power fast real-time typing queries
     val primaryWords = "$name $sku"
         .lowercase(Locale.ROOT)
         .split(Regex("[^a-z0-9]+"))
@@ -167,6 +191,7 @@ data class CartEntry(
     val productName: String = "",
     val category: String = "Printers",
     val imageKey: String = "canon_printer",
+    val imageUrl: String = "",
     val price: Long = 0L,
     val mrp: Long = 0L,
     val quantity: Long = 1L,
@@ -208,6 +233,18 @@ data class AiChatMessageRecord(
 
 @Keep
 @IgnoreExtraProperties
+data class AiFeedbackReport(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val messageId: String = "",
+    val reason: String = "",
+    val details: String = "",
+    val assistantExcerpt: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
 data class OrderRecord(
     @DocumentId val id: String = "",
     val userId: String = "",
@@ -229,7 +266,11 @@ data class OrderRecord(
     val customerPincode: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
-)
+) {
+    val cgst: Long get() = gst / 2L
+    val sgst: Long get() = gst - cgst
+    val grossItemsTotal: Long get() = subtotal + gst
+}
 
 @Keep
 @IgnoreExtraProperties
@@ -243,7 +284,9 @@ data class OrderLineItem(
     val price: Long = 0L,
     val quantity: Long = 1L,
     @ServerTimestamp val createdAt: Timestamp? = null
-)
+) {
+    val hsnCode: String get() = BusinessInfo.defaultHsnForCategory(category)
+}
 
 @Keep
 @IgnoreExtraProperties
@@ -328,10 +371,11 @@ object DefaultCatalogSeeds {
             dispatchLabel = "25 MINS",
             description = "High-yield refillable ink tank wireless All-in-One printer engineered for home offices and small businesses with ultra-low cost per page.",
             imageKey = "canon_printer",
+            hsnCode = "8443",
             featured = true,
             active = true,
-            rating = 4.8,
-            reviewCount = 148L,
+            rating = 0.0,
+            reviewCount = 0L,
             specs = listOf(
                 "Functions: Print, Scan, Copy",
                 "Connectivity: Wi-Fi, USB 2.0, Canon PRINT App",
@@ -351,10 +395,11 @@ object DefaultCatalogSeeds {
             dispatchLabel = "30 MINS",
             description = "Enterprise-grade monochrome laser printer built for high-speed office teams with built-in Ethernet networking and dynamic security.",
             imageKey = "hp_printer",
+            hsnCode = "8443",
             featured = true,
             active = true,
-            rating = 4.9,
-            reviewCount = 96L,
+            rating = 0.0,
+            reviewCount = 0L,
             specs = listOf(
                 "Print Speed: Up to 38 pages/min",
                 "Duty Cycle: 80,000 pages monthly",
@@ -374,10 +419,11 @@ object DefaultCatalogSeeds {
             dispatchLabel = "20 MINS",
             description = "Genuine Dell 65W USB-C power adapter with smart voltage regulation and surge protection for XPS, Latitude, and Inspiron laptops.",
             imageKey = "dell_charger",
+            hsnCode = "8504",
             featured = true,
             active = true,
-            rating = 4.7,
-            reviewCount = 214L,
+            rating = 0.0,
+            reviewCount = 0L,
             specs = listOf(
                 "Output: 65W USB Type-C Power Delivery",
                 "Compatibility: Dell XPS, Latitude, Inspiron",
@@ -397,10 +443,11 @@ object DefaultCatalogSeeds {
             dispatchLabel = "20 MINS",
             description = "Flagship ergonomic productivity mouse with MagSpeed electromagnetic scrolling, 8000 DPI Darkfield glass tracking, and 3-device Easy-Switch.",
             imageKey = "logitech_mouse",
+            hsnCode = "8471",
             featured = true,
             active = true,
-            rating = 4.9,
-            reviewCount = 183L,
+            rating = 0.0,
+            reviewCount = 0L,
             specs = listOf(
                 "Sensor: 8000 DPI Darkfield (tracks on glass)",
                 "Scroll: MagSpeed 1,000 lines/sec wheel",
@@ -420,10 +467,11 @@ object DefaultCatalogSeeds {
             dispatchLabel = "15 MINS",
             description = "100% genuine HP 12A (Q2612A) black LaserJet toner cartridge delivering sharp business text and zero drum leakage.",
             imageKey = "toner_banner",
+            hsnCode = "8443",
             featured = false,
             active = true,
-            rating = 4.8,
-            reviewCount = 312L,
+            rating = 0.0,
+            reviewCount = 0L,
             specs = listOf(
                 "Yield: ~2,000 standard pages",
                 "Compatible: HP LaserJet 1018, 1020, 1022, M1005",
@@ -443,10 +491,11 @@ object DefaultCatalogSeeds {
             dispatchLabel = "15 MINS",
             description = "Complete 4-bottle genuine Canon GI-790 ink pack (Black 135ml + Cyan, Magenta, Yellow 70ml) for PIXMA G1000, G2000, G3000, and G4000 series.",
             imageKey = "toner_banner",
+            hsnCode = "3215",
             featured = false,
             active = true,
-            rating = 4.9,
-            reviewCount = 267L,
+            rating = 0.0,
+            reviewCount = 0L,
             specs = listOf(
                 "Pack: Black (135ml) + C/M/Y (70ml each)",
                 "Compatible: Canon PIXMA G1000 / G2000 / G3000 / G4000",
@@ -472,22 +521,22 @@ object FaqCatalog {
         FaqItem(
             category = "Orders & Express Dispatch",
             question = "How fast does M B Infoware dispatch orders in Surendranagar?",
-            answer = "In-stock printers, toners, and accessories are dispatched within 25 minutes across Surendranagar city from our Mega Mall store, or ready immediately for counter pickup."
+            answer = "In-stock printers, toners, and accessories are dispatched within 25 minutes across Surendranagar & Wadhwan (pincodes 363001, 363002, 363030, 363035) from our Mega Mall store, or shipped via courier to other pincodes."
         ),
         FaqItem(
-            category = "Orders & Express Dispatch",
-            question = "Do I receive an official GST tax invoice?",
-            answer = "Yes. Every order automatically generates a GST-compliant tax invoice with our GSTIN and itemized 18% GST breakdown that you can view and share right inside Order Tracking."
-        ),
-        FaqItem(
-            category = "Account & Privacy",
-            question = "Do I need to sign in every time I open the app?",
-            answer = "No. Sign in once with your Google account and you will stay logged in automatically whenever you reopen the app until you choose to sign out."
+            category = "Pricing & GST Bills",
+            question = "Are product prices inclusive of 18% GST?",
+            answer = "Yes! All listed product prices already include 18% GST (9% CGST + 9% SGST) — there is no extra tax surprise at checkout. You can view and share your itemized bill anytime inside My Orders."
         ),
         FaqItem(
             category = "Account & Privacy",
-            question = "Where is my account, cart, and order history stored?",
-            answer = "All profiles, addresses, carts, orders, and printer service tickets sync in real time with Cloud Firestore protected by per-user security rules and Google authentication."
+            question = "Can I browse products without signing in?",
+            answer = "Yes. You can browse our full catalog, specs, and store details as a guest, and sign in with Google only when adding items to your cart, booking a repair, or checking order status."
+        ),
+        FaqItem(
+            category = "Account & Privacy",
+            question = "How can I delete my account and personal data?",
+            answer = "Open Account -> Manage Profile (or Account -> Privacy & Login Activity) and tap 'Delete Account & Data' to remove your profile, addresses, cart, wishlist, and AI chat history."
         ),
         FaqItem(
             category = "Printer Service",
@@ -497,7 +546,7 @@ object FaqCatalog {
         FaqItem(
             category = "Bulk & Quotes",
             question = "Can I request a custom quote for office or school orders?",
-            answer = "Yes! Tap 'Request Quote' on any product page to submit quantity and GST billing notes. Our team responds with bulk pricing directly on your phone or WhatsApp."
+            answer = "Yes! Tap 'Bulk Price' on any product page to submit quantity and GST billing notes, then track your quote status right inside the My Orders & Quotes tab."
         )
     )
 }

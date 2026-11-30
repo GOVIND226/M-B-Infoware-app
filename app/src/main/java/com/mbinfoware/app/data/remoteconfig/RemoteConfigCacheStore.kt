@@ -1,7 +1,6 @@
 package com.mbinfoware.app.data.remoteconfig
 
 import android.content.Context
-import androidx.core.util.AtomicFile
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -52,11 +51,18 @@ class AtomicFileSlotStorage(
         return File(baseDir, slotName)
     }
 
+    private fun tempNewFileFor(target: File): File = File(target.parentFile, "${target.name}.new")
+
     override fun readUtf8(slotName: String): String? = synchronized(lockFor(slotName)) {
         val target = fileFor(slotName)
-        val atomicFile = AtomicFile(target)
+        val orphanedNew = tempNewFileFor(target)
+        if (orphanedNew.exists()) {
+            // Discard incomplete sibling `.new` write left by an interrupted process
+            orphanedNew.delete()
+        }
+        if (!target.exists()) return null
         return try {
-            atomicFile.readFully().toString(Charsets.UTF_8)
+            target.readBytes().toString(Charsets.UTF_8)
         } catch (_: FileNotFoundException) {
             null
         } catch (_: IOException) {
@@ -69,29 +75,34 @@ class AtomicFileSlotStorage(
             throw IOException("Unable to create remote config cache directory: ${baseDir.absolutePath}")
         }
         val target = fileFor(slotName)
-        val atomicFile = AtomicFile(target)
-        var fos: FileOutputStream? = null
+        val tempNew = tempNewFileFor(target)
         try {
-            fos = atomicFile.startWrite()
-            val bytes = content.toByteArray(Charsets.UTF_8)
-            fos.write(bytes)
-            fos.flush()
-            atomicFile.finishWrite(fos)
-        } catch (e: IOException) {
-            if (fos != null) {
-                try {
-                    atomicFile.failWrite(fos)
-                } catch (_: Exception) {
-                    // Best-effort cleanup of failed temp write
+            FileOutputStream(tempNew).use { fos ->
+                val bytes = content.toByteArray(Charsets.UTF_8)
+                fos.write(bytes)
+                fos.flush()
+                runCatching { fos.fd.sync() }
+            }
+            // On Android (POSIX), renameTo atomically replaces target in one syscall.
+            // On Windows NTFS (local JVM unit tests), renameTo returns false if target exists.
+            if (!tempNew.renameTo(target)) {
+                if (target.exists() && !target.delete()) {
+                    throw IOException("Unable to replace existing cache slot: ${target.name}")
+                }
+                if (!tempNew.renameTo(target)) {
+                    throw IOException("Unable to commit atomic cache slot: ${target.name}")
                 }
             }
+        } catch (e: IOException) {
+            runCatching { tempNew.delete() }
             throw e
         }
     }
 
-    override fun delete(slotName: String) = synchronized(lockFor(slotName)) {
+    override fun delete(slotName: String): Unit = synchronized(lockFor(slotName)) {
         val target = fileFor(slotName)
-        AtomicFile(target).delete()
+        tempNewFileFor(target).delete()
+        target.delete()
     }
 
     companion object {

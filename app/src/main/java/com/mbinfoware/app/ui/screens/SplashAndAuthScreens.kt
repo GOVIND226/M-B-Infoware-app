@@ -33,28 +33,36 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -451,13 +459,17 @@ fun SplashIntroScreen(
  */
 @Composable
 fun AuthGateScreen(
-    onAuthSuccess: () -> Unit
+    onAuthSuccess: () -> Unit,
+    promptMessage: String? = null,
+    onContinueAsGuest: (() -> Unit)? = null,
+    onOpenPrivacyPolicy: (() -> Unit)? = null,
+    onOpenTerms: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
-    var isLoading by remember { mutableStateOf(false) }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var isLoading by rememberSaveable { mutableStateOf(false) }
+    var errorMessage by rememberSaveable { mutableStateOf<String?>(null) }
     var showHeroCard by remember { mutableStateOf(false) }
     var showSignInCard by remember { mutableStateOf(false) }
 
@@ -476,6 +488,19 @@ fun AuthGateScreen(
             .navigationBarsPadding(),
         contentAlignment = Alignment.Center
     ) {
+        if (onContinueAsGuest != null) {
+            IconButton(
+                onClick = onContinueAsGuest,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(12.dp)
+                    .size(48.dp)
+                    .testTag("auth_close_guest_button")
+            ) {
+                Icon(Icons.Filled.Close, contentDescription = "Continue browsing as guest", tint = InkPrimary)
+            }
+        }
+
         Column(
             modifier = Modifier
                 .widthIn(max = 520.dp)
@@ -511,7 +536,7 @@ fun AuthGateScreen(
             )
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = "Order genuine printers, toner refills, and book repairs in just a few taps.",
+                text = promptMessage ?: "Order genuine printers, toner refills, and book repairs in just a few taps.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = InkSecondary,
                 textAlign = TextAlign.Center
@@ -519,7 +544,6 @@ fun AuthGateScreen(
 
             Spacer(modifier = Modifier.height(22.dp))
 
-            // Clean Showcase Image Card (staggered gentle entrance)
             AnimatedVisibility(
                 visible = showHeroCard,
                 enter = fadeIn(tween(260, easing = FastOutSlowInEasing)) +
@@ -537,152 +561,178 @@ fun AuthGateScreen(
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(175.dp)
+                            .height(165.dp)
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.height(22.dp))
+            Spacer(modifier = Modifier.height(20.dp))
 
-            // Simple Sign-In Card (staggered gentle entrance)
             AnimatedVisibility(
                 visible = showSignInCard,
                 enter = fadeIn(tween(280, easing = FastOutSlowInEasing)) +
                     slideInVertically(tween(280, easing = FastOutSlowInEasing)) { it / 5 }
             ) {
-            Card(
-                shape = RoundedCornerShape(24.dp),
-                colors = CardDefaults.cardColors(containerColor = SurfaceWhite),
-                border = BorderStroke(1.dp, BorderHairline),
-                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
+                Card(
+                    shape = RoundedCornerShape(24.dp),
+                    colors = CardDefaults.cardColors(containerColor = SurfaceWhite),
+                    border = BorderStroke(1.dp, BorderHairline),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text(
-                        text = "Sign in to continue",
-                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                        color = InkPrimary,
-                        textAlign = TextAlign.Center
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = "Sign in once with your Google account — you'll stay signed in automatically with your orders, addresses, and GST bills saved.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = InkSecondary,
-                        textAlign = TextAlign.Center
-                    )
-
-                    if (errorMessage != null) {
-                        Spacer(modifier = Modifier.height(14.dp))
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = DangerSoft,
-                            border = BorderStroke(1.dp, DangerBorder),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                text = errorMessage!!,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = DangerRed,
-                                modifier = Modifier.padding(12.dp)
-                            )
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(20.dp))
-
-                    Button(
-                        onClick = {
-                            errorMessage = null
-                            isLoading = true
-                            onGoogleSignInClicked(
-                                context = context,
-                                credentialManager = credentialManager,
-                                scope = scope,
-                                onAuthSuccess = {
-                                    isLoading = false
-                                    onAuthSuccess()
-                                },
-                                onAuthError = { msg ->
-                                    isLoading = false
-                                    errorMessage = msg
-                                },
-                                onAuthCancelled = {
-                                    isLoading = false
-                                    errorMessage = "Sign-in was cancelled. Tap the button below to try again."
-                                }
-                            )
-                        },
-                        enabled = !isLoading,
-                        shape = RoundedCornerShape(16.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = BrandBlue,
-                            contentColor = Color.White
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(54.dp)
-                            .testTag("google_sign_in_button")
+                    Column(
+                        modifier = Modifier.padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        if (isLoading) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(22.dp),
-                                color = Color.White,
-                                strokeWidth = 2.5.dp
-                            )
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Text(
-                                text = "Signing you in...",
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                color = Color.White
-                            )
-                        } else {
-                            Text(
-                                text = "Continue with Google",
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
-                                color = Color.White
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                                contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.size(18.dp)
-                            )
+                        Text(
+                            text = "Sign in with Google",
+                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                            color = InkPrimary,
+                            textAlign = TextAlign.Center
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "Sign in once — you'll stay signed in automatically with your cart, orders, addresses, and bills saved.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = InkSecondary,
+                            textAlign = TextAlign.Center
+                        )
+
+                        if (errorMessage != null) {
+                            Spacer(modifier = Modifier.height(14.dp))
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = DangerSoft,
+                                border = BorderStroke(1.dp, DangerBorder),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = errorMessage!!,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = DangerRed,
+                                    modifier = Modifier.padding(12.dp)
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(20.dp))
+
+                        Button(
+                            onClick = {
+                                errorMessage = null
+                                isLoading = true
+                                onGoogleSignInClicked(
+                                    context = context,
+                                    credentialManager = credentialManager,
+                                    scope = scope,
+                                    onAuthSuccess = {
+                                        isLoading = false
+                                        onAuthSuccess()
+                                    },
+                                    onAuthError = { msg ->
+                                        isLoading = false
+                                        errorMessage = msg
+                                    },
+                                    onAuthCancelled = {
+                                        isLoading = false
+                                        errorMessage = "Sign-in was cancelled. Tap below to try again or continue browsing."
+                                    }
+                                )
+                            },
+                            enabled = !isLoading,
+                            shape = RoundedCornerShape(16.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = BrandBlue,
+                                contentColor = Color.White
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(54.dp)
+                                .testTag("google_sign_in_button")
+                        ) {
+                            if (isLoading) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(22.dp),
+                                    color = Color.White,
+                                    strokeWidth = 2.5.dp
+                                )
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Text(
+                                    text = "Signing you in...",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = Color.White
+                                )
+                            } else {
+                                Text(
+                                    text = "Continue with Google",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                    color = Color.White
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+
+                        if (onContinueAsGuest != null) {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            OutlinedButton(
+                                onClick = onContinueAsGuest,
+                                enabled = !isLoading,
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, BrandBlueBorder),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("browse_as_guest_button")
+                            ) {
+                                Text("Browse Catalog as Guest", color = BrandBlue, fontWeight = FontWeight.Bold)
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Row(
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (onOpenPrivacyPolicy != null) {
+                                TextButton(onClick = onOpenPrivacyPolicy) {
+                                    Text("Privacy Policy", style = MaterialTheme.typography.labelMedium, color = BrandBlue)
+                                }
+                            }
+                            if (onOpenPrivacyPolicy != null && onOpenTerms != null) {
+                                Text("•", color = InkMuted)
+                            }
+                            if (onOpenTerms != null) {
+                                TextButton(onClick = onOpenTerms) {
+                                    Text("Terms of Service", style = MaterialTheme.typography.labelMedium, color = BrandBlue)
+                                }
+                            }
                         }
                     }
-
-                    Spacer(modifier = Modifier.height(14.dp))
-                    Text(
-                        text = "Safe & Private • Surendranagar's Trusted Store Since 1995",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = InkMuted,
-                        textAlign = TextAlign.Center
-                    )
                 }
-            }
             }
         }
     }
 }
 
-/**
- * Simple, welcoming first-time setup screen.
- */
 @Composable
 fun AccountOnboardingScreen(
     profile: UserProfile,
     isBusy: Boolean,
     onCompleteProfile: (name: String, phone: String, street: String, city: String, pincode: String) -> Unit
 ) {
-    var name by remember(profile.name) { mutableStateOf(profile.name) }
-    var phone by remember(profile.phone) { mutableStateOf(profile.phone) }
-    var street by remember { mutableStateOf("") }
-    var city by remember { mutableStateOf(BusinessInfo.CITY) }
-    var pincode by remember { mutableStateOf(BusinessInfo.PINCODE) }
+    var name by rememberSaveable(profile.name) { mutableStateOf(profile.name) }
+    var phone by rememberSaveable(profile.phone) { mutableStateOf(profile.phone) }
+    var street by rememberSaveable { mutableStateOf("") }
+    var city by rememberSaveable { mutableStateOf(BusinessInfo.CITY) }
+    var pincode by rememberSaveable { mutableStateOf(BusinessInfo.PINCODE) }
+
+    val needsPhoneForStreet = street.trim().isNotEmpty() && phone.trim().count { it.isDigit() } < 6
 
     Box(
         modifier = Modifier
@@ -759,13 +809,19 @@ fun AccountOnboardingScreen(
                         onValueChange = { name = it },
                         label = { Text("Your Name *") },
                         singleLine = true,
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words, imeAction = ImeAction.Next),
                         modifier = Modifier.fillMaxWidth().testTag("onboarding_name_input")
                     )
                     OutlinedTextField(
                         value = phone,
                         onValueChange = { phone = it },
-                        label = { Text("Phone Number") },
+                        label = { Text(if (street.trim().isNotEmpty()) "Phone Number *" else "Phone Number (Optional)") },
                         singleLine = true,
+                        isError = needsPhoneForStreet,
+                        supportingText = if (needsPhoneForStreet) {
+                            { Text("Enter your phone number so we can save your delivery address") }
+                        } else null,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone, imeAction = ImeAction.Next),
                         modifier = Modifier.fillMaxWidth().testTag("onboarding_phone_input")
                     )
                     OutlinedTextField(
@@ -780,6 +836,7 @@ fun AccountOnboardingScreen(
                             onValueChange = { city = it },
                             label = { Text("City") },
                             singleLine = true,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                             modifier = Modifier.weight(1f)
                         )
                         OutlinedTextField(
@@ -787,6 +844,7 @@ fun AccountOnboardingScreen(
                             onValueChange = { pincode = it },
                             label = { Text("Pincode") },
                             singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -805,7 +863,7 @@ fun AccountOnboardingScreen(
                         pincode
                     )
                 },
-                enabled = !isBusy && name.trim().isNotEmpty(),
+                enabled = !isBusy && name.trim().isNotEmpty() && !needsPhoneForStreet,
                 shape = RoundedCornerShape(16.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = BrandBlue,

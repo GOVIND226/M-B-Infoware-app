@@ -34,19 +34,24 @@ service cloud.firestore {
       return ts is timestamp && ts <= request.time;
     }
 
-    // Zero-read admin verification for list queries (requires verified email claim).
+    // Zero-read admin verification for list queries (bootstrap email or Firebase Custom Claim `admin: true`).
     function isVerifiedBootstrapAdmin() {
       return isSignedIn() &&
-             'email' in request.auth.token &&
              'email_verified' in request.auth.token &&
-             request.auth.token.email == 'patadiagovind07@gmail.com' &&
-             request.auth.token.email_verified == true;
+             request.auth.token.email_verified == true &&
+             (
+               ('admin' in request.auth.token && request.auth.token.admin == true) ||
+               ('email' in request.auth.token && request.auth.token.email == 'patadiagovind07@gmail.com')
+             );
     }
 
-    // Full admin check for single-document operations (bootstrap admin or trusted /admins registry).
+    // Full admin check for single-document operations (bootstrap/claim admin or trusted /admins registry).
     function isAdmin() {
       return isVerifiedBootstrapAdmin() ||
-             (isSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+             (isSignedIn() &&
+              'email_verified' in request.auth.token &&
+              request.auth.token.email_verified == true &&
+              exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
     }
 
     // --- ENTITY VALIDATION BLUEPRINTS (ANTI-UPDATE-GAP) ---
@@ -63,6 +68,8 @@ service cloud.firestore {
              data.dispatchLabel is string && data.dispatchLabel.size() >= 1 && data.dispatchLabel.size() <= 40 &&
              data.description is string && data.description.size() >= 4 && data.description.size() <= 1500 &&
              data.imageKey is string && data.imageKey.size() >= 1 && data.imageKey.size() <= 60 &&
+             (!('imageUrl' in data) || isValidOptionalHttpsUrl(data.imageUrl)) &&
+             (!('hsnCode' in data) || (data.hsnCode is string && data.hsnCode.size() <= 12)) &&
              data.featured is bool &&
              data.active is bool &&
              data.rating is number && data.rating >= 0 && data.rating <= 5 &&
@@ -111,6 +118,7 @@ service cloud.firestore {
              data.productName is string && data.productName.size() >= 1 && data.productName.size() <= 120 &&
              data.category is string && data.category.size() >= 1 && data.category.size() <= 40 &&
              data.imageKey is string && data.imageKey.size() >= 1 && data.imageKey.size() <= 60 &&
+             (!('imageUrl' in data) || isValidOptionalHttpsUrl(data.imageUrl)) &&
              data.price is int && data.price >= 1 && data.price <= 10000000 &&
              data.mrp is int && data.mrp >= data.price && data.mrp <= 10000000 &&
              data.quantity is int && data.quantity >= 1 && data.quantity <= 50 &&
@@ -443,10 +451,10 @@ service cloud.firestore {
 
     // --- COLLECTION RULES ---
 
-    // 1. Storefront Catalog Products
+    // 1. Storefront Catalog Products (Guest-browsable for active items; admin-only writes)
     match /products/{productId} {
-      allow get: if isSignedIn() && isValidId(productId) && (resource.data.active == true || isAdmin());
-      allow list: if isSignedIn() && (resource.data.active == true || isVerifiedBootstrapAdmin());
+      allow get: if isValidId(productId) && (resource.data.active == true || isAdmin());
+      allow list: if resource.data.active == true || isVerifiedBootstrapAdmin();
 
       allow create: if isSignedIn() &&
                        isValidId(productId) &&
@@ -458,8 +466,8 @@ service cloud.firestore {
                        ]) &&
                        incoming().keys().hasOnly([
                          'name', 'nameLower', 'sku', 'category', 'price', 'mrp', 'stock',
-                         'shortSpec', 'dispatchLabel', 'description', 'imageKey',
-                         'featured', 'active', 'rating', 'reviewCount', 'specs',
+                         'shortSpec', 'dispatchLabel', 'description', 'imageKey', 'imageUrl',
+                         'hsnCode', 'featured', 'active', 'rating', 'reviewCount', 'specs',
                          'searchTokens', 'createdAt', 'updatedAt'
                        ]) &&
                        isValidProduct(incoming()) &&
@@ -473,8 +481,8 @@ service cloud.firestore {
                        isAdmin() &&
                        incoming().diff(existing()).affectedKeys().hasOnly([
                          'name', 'nameLower', 'sku', 'category', 'price', 'mrp', 'stock',
-                         'shortSpec', 'dispatchLabel', 'description', 'imageKey',
-                         'featured', 'active', 'rating', 'reviewCount', 'specs',
+                         'shortSpec', 'dispatchLabel', 'description', 'imageKey', 'imageUrl',
+                         'hsnCode', 'featured', 'active', 'rating', 'reviewCount', 'specs',
                          'searchTokens', 'updatedAt'
                        ]);
 
@@ -520,7 +528,16 @@ service cloud.firestore {
                        isValidAdminMember(incoming()) &&
                        isAdmin();
 
-      allow update, delete: if isSignedIn() && isValidId(adminUid) && isAdmin();
+      allow update: if isSignedIn() &&
+                       resource != null &&
+                       isValidId(adminUid) &&
+                       incoming().keys().hasAll(['email', 'displayName', 'createdAt']) &&
+                       incoming().keys().hasOnly(['email', 'displayName', 'createdAt']) &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidAdminMember(incoming()) &&
+                       isVerifiedBootstrapAdmin();
+
+      allow delete: if isSignedIn() && isValidId(adminUid) && isVerifiedBootstrapAdmin();
     }
 
     // 3. Private Customer Profiles & Security Settings (PII strictly owner-isolated)
@@ -597,8 +614,10 @@ service cloud.firestore {
                          isValidId(productId) &&
                          incoming().productId == productId &&
                          incoming().keys().hasAll(['productId', 'productName', 'category', 'imageKey', 'price', 'mrp', 'quantity', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['productId', 'productName', 'category', 'imageKey', 'price', 'mrp', 'quantity', 'createdAt', 'updatedAt']) &&
-                         isValidCartEntry(incoming());
+                         incoming().keys().hasOnly(['productId', 'productName', 'category', 'imageKey', 'imageUrl', 'price', 'mrp', 'quantity', 'createdAt', 'updatedAt']) &&
+                         isValidCartEntry(incoming()) &&
+                         (!exists(/databases/$(database)/documents/products/$(productId)) ||
+                          get(/databases/$(database)/documents/products/$(productId)).data.price == incoming().price);
 
         allow update: if isOwner(userId) &&
                          resource != null &&
@@ -606,7 +625,9 @@ service cloud.firestore {
                          isValidCartEntry(incoming()) &&
                          incoming().productId == existing().productId &&
                          incoming().createdAt == existing().createdAt &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['quantity', 'price', 'mrp', 'updatedAt']);
+                         incoming().diff(existing()).affectedKeys().hasOnly(['quantity', 'price', 'mrp', 'imageUrl', 'updatedAt']) &&
+                         (!exists(/databases/$(database)/documents/products/$(productId)) ||
+                          get(/databases/$(database)/documents/products/$(productId)).data.price == incoming().price);
 
         allow delete: if isOwner(userId) && isValidId(productId);
       }
@@ -730,6 +751,9 @@ service cloud.firestore {
                          incoming().keys().hasAll(['userId', 'orderId', 'productId', 'productName', 'category', 'price', 'quantity', 'createdAt']) &&
                          incoming().keys().hasOnly(['userId', 'orderId', 'productId', 'productName', 'category', 'price', 'quantity', 'createdAt']) &&
                          isValidOrderLineItem(incoming()) &&
+                         (!exists(/databases/$(database)/documents/products/$(incoming().productId)) ||
+                          (get(/databases/$(database)/documents/products/$(incoming().productId)).data.active == true &&
+                           get(/databases/$(database)/documents/products/$(incoming().productId)).data.price == incoming().price)) &&
                          existsAfter(/databases/$(database)/documents/orders/$(orderId)) &&
                          getAfter(/databases/$(database)/documents/orders/$(orderId)).data.userId == request.auth.uid;
 
@@ -838,7 +862,7 @@ service cloud.firestore {
 
     // 8. Remote Configuration & Server-Driven UI (Published, Draft, Immutable History, Campaigns)
     match /app_config/published {
-      allow get: if isSignedIn();
+      allow get: if true;
       allow list: if false;
 
       // Initial publication (v1): must be PUBLISH (exact 14 keys) and atomically record /history/v_1
@@ -911,8 +935,8 @@ service cloud.firestore {
 
       // 8b. Scheduled Storefront Campaigns (/app_config/published/campaigns/{campaignId})
       match /campaigns/{campaignId} {
-        allow get: if isSignedIn() && isValidId(campaignId) && (resource.data.status == 'PUBLISHED' || isAdmin());
-        allow list: if isSignedIn() && (resource.data.status == 'PUBLISHED' || isVerifiedBootstrapAdmin());
+        allow get: if isValidId(campaignId) && (resource.data.status == 'PUBLISHED' || isAdmin());
+        allow list: if resource.data.status == 'PUBLISHED' || isVerifiedBootstrapAdmin();
 
         allow create: if isSignedIn() &&
                          isValidId(campaignId) &&
@@ -1015,6 +1039,25 @@ service cloud.firestore {
                        isAdmin();
 
       allow delete: if isSignedIn() && isAdmin();
+    }
+
+    // 9. AI-Generated Content Moderation Reports (Google Play AI Policy Compliance)
+    match /ai_feedback_reports/{reportId} {
+      allow get: if isSignedIn() && isValidId(reportId) && (resource.data.userId == request.auth.uid || isAdmin());
+      allow list: if isVerifiedBootstrapAdmin();
+
+      allow create: if isSignedIn() &&
+                       isValidId(reportId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll(['userId', 'messageId', 'reason', 'details', 'assistantExcerpt', 'createdAt']) &&
+                       incoming().keys().hasOnly(['userId', 'messageId', 'reason', 'details', 'assistantExcerpt', 'createdAt']) &&
+                       incoming().messageId is string && incoming().messageId.size() >= 1 && incoming().messageId.size() <= 128 &&
+                       incoming().reason is string && incoming().reason.size() >= 3 && incoming().reason.size() <= 80 &&
+                       incoming().details is string && incoming().details.size() <= 500 &&
+                       incoming().assistantExcerpt is string && incoming().assistantExcerpt.size() <= 800 &&
+                       isValidTimestamp(incoming().createdAt);
+
+      allow update, delete: if false;
     }
   }
 }

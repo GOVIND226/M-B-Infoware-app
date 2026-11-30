@@ -21,20 +21,26 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Add
@@ -64,6 +70,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -74,12 +81,15 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.mbinfoware.app.R
 import com.mbinfoware.app.data.model.AppPage
 import com.mbinfoware.app.data.model.BusinessInfo
@@ -99,6 +109,7 @@ import com.mbinfoware.app.ui.theme.DangerRed
 import com.mbinfoware.app.ui.theme.InkMuted
 import com.mbinfoware.app.ui.theme.InkPrimary
 import com.mbinfoware.app.ui.theme.InkSecondary
+import com.mbinfoware.app.ui.theme.LocalStorefrontThemePalette
 import com.mbinfoware.app.ui.theme.SurfaceSoft
 import com.mbinfoware.app.ui.theme.SurfaceWhite
 import com.mbinfoware.app.ui.viewmodel.StoreUiState
@@ -116,11 +127,35 @@ fun productDrawableForKey(key: String): Int = when (key) {
 }
 
 /**
- * Clean, airy website-inspired top header designed for effortless navigation by non-tech-savvy users:
- * - Pure white backdrop, crisp MB brand mark, plain-English delivery location
- * - Helpful 1-tap "Call" pill button + single clean Profile button (zero shields, zero clutter)
- * - Spacious 50dp rounded search bar with crystal-clear placeholder
+ * Memory-safe, Coil-backed product image loader supporting remote HTTPS `imageUrl` with
+ * seamless fallback to bundled `drawable-nodpi` WebP assets.
  */
+@Composable
+fun ProductCatalogImage(
+    imageKey: String,
+    imageUrl: String = "",
+    contentDescription: String?,
+    modifier: Modifier = Modifier,
+    contentScale: ContentScale = ContentScale.Fit
+) {
+    val context = LocalContext.current
+    val fallbackRes = productDrawableForKey(imageKey)
+    val cleanUrl = imageUrl.trim().takeIf { it.startsWith("https://", ignoreCase = true) }
+
+    AsyncImage(
+        model = ImageRequest.Builder(context)
+            .data(cleanUrl ?: fallbackRes)
+            .crossfade(true)
+            .placeholder(fallbackRes)
+            .error(fallbackRes)
+            .fallback(fallbackRes)
+            .build(),
+        contentDescription = contentDescription,
+        contentScale = contentScale,
+        modifier = modifier
+    )
+}
+
 @Composable
 fun BlinkitStyleTopHeader(
     state: StoreUiState,
@@ -128,19 +163,20 @@ fun BlinkitStyleTopHeader(
     onSearchSubmit: () -> Unit,
     onOpenAddressPicker: () -> Unit,
     onNavigate: (AppPage, String?) -> Unit,
-    showAiButton: Boolean = false,
+    showAskAiButton: Boolean = false,
     onOpenAiChat: () -> Unit = {}
 ) {
     val context = LocalContext.current
+    val palette = LocalStorefrontThemePalette.current
     val activeAddress = state.primaryAddress
-    val addressText = if (activeAddress != null) {
-        "${activeAddress.label} • ${activeAddress.city}"
-    } else {
-        "Surendranagar"
+    val addressText = when {
+        activeAddress != null -> "${activeAddress.label} • ${activeAddress.city}"
+        state.isGuestMode -> "Surendranagar (Guest)"
+        else -> "Surendranagar"
     }
 
     Surface(
-        color = SurfaceWhite,
+        color = palette.surface,
         shadowElevation = 1.dp,
         modifier = Modifier.fillMaxWidth()
     ) {
@@ -159,14 +195,15 @@ fun BlinkitStyleTopHeader(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
                         .weight(1f)
+                        .heightIn(min = 48.dp)
                         .clip(RoundedCornerShape(12.dp))
-                        .clickable { onOpenAddressPicker() }
+                        .clickable(role = Role.Button) { onOpenAddressPicker() }
                         .padding(vertical = 2.dp)
                         .testTag("header_location_selector")
                 ) {
                     Surface(
                         shape = RoundedCornerShape(12.dp),
-                        color = BrandBlue,
+                        color = palette.primary,
                         modifier = Modifier
                             .size(42.dp)
                             .testTag("header_app_logo")
@@ -185,7 +222,7 @@ fun BlinkitStyleTopHeader(
                         Text(
                             text = BusinessInfo.NAME,
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                            color = InkPrimary,
+                            color = palette.textPrimary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -210,15 +247,14 @@ fun BlinkitStyleTopHeader(
 
                 Spacer(modifier = Modifier.width(8.dp))
 
-                // Friendly 1-Tap Call Button (so non-tech-savvy users always have instant help)
                 Surface(
                     shape = RoundedCornerShape(50),
-                    color = BrandBlueSoft,
-                    border = BorderStroke(1.dp, BrandBlueBorder),
+                    color = palette.primarySoft,
+                    border = BorderStroke(1.dp, palette.primaryBorder),
                     modifier = Modifier
-                        .height(40.dp)
+                        .height(48.dp)
                         .clip(RoundedCornerShape(50))
-                        .clickable {
+                        .clickable(role = Role.Button) {
                             runCatching {
                                 context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:${BusinessInfo.PHONE_RAW}")))
                             }
@@ -227,50 +263,48 @@ fun BlinkitStyleTopHeader(
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(horizontal = 12.dp)
+                        modifier = Modifier.padding(horizontal = 14.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Call,
                             contentDescription = "Call store",
-                            tint = BrandBlue,
+                            tint = palette.primary,
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(modifier = Modifier.width(5.dp))
                         Text(
                             text = "Call",
                             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                            color = BrandBlue
+                            color = palette.primary
                         )
                     }
                 }
 
                 Spacer(modifier = Modifier.width(8.dp))
 
-                // Single Clean Profile Avatar Button (zero shield logos, zero admin buttons)
                 Surface(
                     shape = CircleShape,
                     color = SurfaceSoft,
                     border = BorderStroke(1.dp, BorderHairline),
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(48.dp)
                         .clip(CircleShape)
-                        .clickable { onNavigate(AppPage.ACCOUNT, null) }
+                        .clickable(role = Role.Button) { onNavigate(AppPage.ACCOUNT, null) }
                         .testTag("header_profile_button")
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = Icons.Filled.Person,
-                            contentDescription = "My Account",
-                            tint = InkPrimary,
-                            modifier = Modifier.size(20.dp)
+                            contentDescription = if (state.isGuestMode) "Sign in or Account" else "My Account",
+                            tint = palette.textPrimary,
+                            modifier = Modifier.size(21.dp)
                         )
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(12.dp))
 
-            // Spacious Search Bar + Non-Overlapping Docked "Ask AI" Action
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -287,20 +321,20 @@ fun BlinkitStyleTopHeader(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 14.dp),
+                            .padding(start = 14.dp, end = 4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Search,
                             contentDescription = "Search products",
-                            tint = BrandBlue,
+                            tint = palette.primary,
                             modifier = Modifier.size(21.dp)
                         )
                         Spacer(modifier = Modifier.width(10.dp))
                         Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
                             if (state.searchQuery.isEmpty()) {
                                 Text(
-                                    text = if (showAiButton) "Search printers, ink..." else "Search printers, ink, chargers...",
+                                    text = if (showAskAiButton) "Search printers, ink..." else "Search printers, ink, chargers...",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = InkMuted,
                                     maxLines = 1,
@@ -318,8 +352,8 @@ fun BlinkitStyleTopHeader(
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                                 keyboardActions = KeyboardActions(onSearch = { onSearchSubmit() }),
-                                textStyle = MaterialTheme.typography.bodyMedium.copy(color = InkPrimary),
-                                cursorBrush = SolidColor(BrandBlue),
+                                textStyle = MaterialTheme.typography.bodyMedium.copy(color = palette.textPrimary),
+                                cursorBrush = SolidColor(palette.primary),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("header_search_input")
@@ -327,19 +361,19 @@ fun BlinkitStyleTopHeader(
                         }
                         if (state.isSearchingProducts) {
                             CircularProgressIndicator(
-                                color = BrandBlue,
+                                color = palette.primary,
                                 strokeWidth = 2.dp,
                                 modifier = Modifier
                                     .size(17.dp)
                                     .testTag("header_search_loading")
                             )
-                            Spacer(modifier = Modifier.width(6.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
                         }
                         if (state.searchQuery.isNotEmpty()) {
                             IconButton(
                                 onClick = { onSearchChange("") },
                                 modifier = Modifier
-                                    .size(34.dp)
+                                    .size(48.dp)
                                     .testTag("header_search_clear")
                             ) {
                                 Icon(
@@ -353,18 +387,18 @@ fun BlinkitStyleTopHeader(
                     }
                 }
 
-                if (showAiButton) {
+                if (showAskAiButton) {
                     Surface(
                         onClick = onOpenAiChat,
                         shape = RoundedCornerShape(16.dp),
-                        color = BrandBlue,
+                        color = palette.primary,
                         shadowElevation = 2.dp,
                         modifier = Modifier
                             .height(50.dp)
                             .testTag("ai_chat_bubble")
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 14.dp),
+                            modifier = Modifier.padding(horizontal = 15.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
@@ -372,13 +406,12 @@ fun BlinkitStyleTopHeader(
                                 imageVector = Icons.Filled.AutoAwesome,
                                 contentDescription = "Ask M B Infoware AI Assistant",
                                 tint = Color.White,
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(19.dp)
                             )
                             Text(
                                 text = "Ask AI",
                                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
-                                color = Color.White,
-                                maxLines = 1
+                                color = Color.White
                             )
                         }
                     }
@@ -388,12 +421,6 @@ fun BlinkitStyleTopHeader(
     }
 }
 
-/**
- * Clean, spacious, easy-to-read Product Card built for effortless tapping:
- * - Pure white card on airy background with fine border
- * - Clean product stage (zero stacked badge clutter)
- * - Readable 2-line title, bold price, and a full-width 42dp "+ Add" / "- 1 +" button
- */
 @Composable
 fun BlinkitProductCard(
     product: Product,
@@ -406,14 +433,15 @@ fun BlinkitProductCard(
     modifier: Modifier = Modifier,
     wishlistEnabled: Boolean = true
 ) {
+    val palette = LocalStorefrontThemePalette.current
     Card(
         shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = SurfaceWhite),
+        colors = CardDefaults.cardColors(containerColor = palette.surface),
         border = BorderStroke(1.dp, BorderHairline),
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
         modifier = modifier
             .clip(RoundedCornerShape(20.dp))
-            .clickable { onOpenDetail() }
+            .clickable(role = Role.Button) { onOpenDetail() }
             .testTag("product_card_${product.id}")
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
@@ -425,8 +453,9 @@ fun BlinkitProductCard(
                     .background(CanvasBg),
                 contentAlignment = Alignment.Center
             ) {
-                Image(
-                    painter = painterResource(id = productDrawableForKey(product.imageKey)),
+                ProductCatalogImage(
+                    imageKey = product.imageKey,
+                    imageUrl = product.imageUrl,
                     contentDescription = product.name,
                     contentScale = ContentScale.Fit,
                     modifier = Modifier
@@ -455,25 +484,27 @@ fun BlinkitProductCard(
                 }
 
                 if (wishlistEnabled) {
-                    Surface(
-                        shape = CircleShape,
-                        color = SurfaceWhite,
-                        shadowElevation = 1.dp,
+                    IconButton(
+                        onClick = onToggleWishlist,
                         modifier = Modifier
                             .align(Alignment.TopEnd)
-                            .padding(8.dp)
-                            .size(30.dp)
-                            .clip(CircleShape)
-                            .clickable { onToggleWishlist() }
+                            .size(48.dp)
                             .testTag("wishlist_toggle_${product.id}")
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = if (isWishlisted) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                                contentDescription = "Save item",
-                                tint = if (isWishlisted) DangerRed else InkMuted,
-                                modifier = Modifier.size(16.dp)
-                            )
+                        Surface(
+                            shape = CircleShape,
+                            color = SurfaceWhite,
+                            shadowElevation = 1.dp,
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = if (isWishlisted) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                                    contentDescription = if (isWishlisted) "Remove from saved items" else "Save item",
+                                    tint = if (isWishlisted) DangerRed else InkMuted,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -487,10 +518,10 @@ fun BlinkitProductCard(
                     fontWeight = FontWeight.SemiBold,
                     lineHeight = 20.sp
                 ),
-                color = InkPrimary,
+                color = palette.textPrimary,
                 maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.height(40.dp)
+                minLines = 2,
+                overflow = TextOverflow.Ellipsis
             )
 
             Spacer(modifier = Modifier.height(6.dp))
@@ -502,7 +533,7 @@ fun BlinkitProductCard(
                 Text(
                     text = formatInr(product.price),
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
-                    color = InkPrimary
+                    color = palette.textPrimary
                 )
                 if (product.mrp > product.price) {
                     Text(
@@ -515,10 +546,14 @@ fun BlinkitProductCard(
                     )
                 }
             }
+            Text(
+                text = "Incl. 18% GST",
+                style = MaterialTheme.typography.labelSmall,
+                color = InkMuted
+            )
 
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
-            // Full-width, easy-to-tap Add / Quantity control with smooth spring animation
             AnimatedContent(
                 targetState = quantityInCart > 0L,
                 transitionSpec = {
@@ -530,13 +565,13 @@ fun BlinkitProductCard(
                 if (!inCart) {
                     Surface(
                         shape = RoundedCornerShape(12.dp),
-                        color = BrandBlueSoft,
-                        border = BorderStroke(1.dp, BrandBlueBorder),
+                        color = palette.primarySoft,
+                        border = BorderStroke(1.dp, palette.primaryBorder),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(42.dp)
+                            .height(48.dp)
                             .clip(RoundedCornerShape(12.dp))
-                            .clickable(enabled = product.stock > 0L) { onIncrement() }
+                            .clickable(enabled = product.stock > 0L, role = Role.Button) { onIncrement() }
                             .testTag("add_to_cart_${product.id}")
                     ) {
                         Row(
@@ -547,14 +582,14 @@ fun BlinkitProductCard(
                                 Icon(
                                     imageVector = Icons.Filled.Add,
                                     contentDescription = null,
-                                    tint = BrandBlue,
+                                    tint = palette.primary,
                                     modifier = Modifier.size(17.dp)
                                 )
                                 Spacer(modifier = Modifier.width(4.dp))
                                 Text(
                                     text = "Add to Cart",
                                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                    color = BrandBlue
+                                    color = palette.primary
                                 )
                             } else {
                                 Text(
@@ -568,22 +603,18 @@ fun BlinkitProductCard(
                 } else {
                     Surface(
                         shape = RoundedCornerShape(12.dp),
-                        color = BrandBlue,
+                        color = palette.primary,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(42.dp)
+                            .height(48.dp)
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            modifier = Modifier.padding(horizontal = 6.dp)
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier
-                                    .size(34.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable { onDecrement() }
+                            IconButton(
+                                onClick = onDecrement,
+                                modifier = Modifier.size(48.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.Remove,
@@ -593,16 +624,13 @@ fun BlinkitProductCard(
                                 )
                             }
                             Text(
-                                text = "$quantityInCart in cart",
+                                text = "$quantityInCart",
                                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                                 color = Color.White
                             )
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier
-                                    .size(34.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable { onIncrement() }
+                            IconButton(
+                                onClick = onIncrement,
+                                modifier = Modifier.size(48.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.Add,
@@ -619,9 +647,6 @@ fun BlinkitProductCard(
     }
 }
 
-/**
- * Unmistakable Floating Cart Bar so users always know how to check out in 1 tap.
- */
 @Composable
 fun FloatingCartBar(
     cartCount: Int,
@@ -644,7 +669,7 @@ fun FloatingCartBar(
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 10.dp)
                 .clip(RoundedCornerShape(18.dp))
-                .clickable { onOpenCart() }
+                .clickable(role = Role.Button) { onOpenCart() }
                 .testTag("floating_view_cart_bar")
         ) {
             Row(
@@ -677,7 +702,7 @@ fun FloatingCartBar(
                             color = Color.White
                         )
                         Text(
-                            text = if (savings > 0L) "You save ${formatInr(savings)}" else "Ready for fast delivery",
+                            text = if (savings > 0L) "Incl. GST • You save ${formatInr(savings)}" else "Incl. 18% GST • Fast delivery",
                             style = MaterialTheme.typography.labelSmall,
                             color = Color.White.copy(alpha = 0.9f)
                         )
@@ -715,6 +740,7 @@ fun FloatingCartBar(
 @Composable
 fun QuickAddressPickerSheet(
     addresses: List<SavedAddress>,
+    isGuestMode: Boolean = false,
     onSelectAddress: (String) -> Unit,
     onAddAddressClick: () -> Unit,
     onDismiss: () -> Unit
@@ -726,6 +752,7 @@ fun QuickAddressPickerSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 8.dp)
         ) {
             Text(
@@ -734,7 +761,11 @@ fun QuickAddressPickerSheet(
                 color = InkPrimary
             )
             Text(
-                text = "Choose a saved address or add a new one.",
+                text = if (isGuestMode) {
+                    "Sign in with Google to save your home or office delivery addresses."
+                } else {
+                    "Choose a saved address or add a new one."
+                },
                 style = MaterialTheme.typography.bodyMedium,
                 color = InkSecondary
             )
@@ -766,7 +797,7 @@ fun QuickAddressPickerSheet(
                             .fillMaxWidth()
                             .padding(bottom = 10.dp)
                             .clip(RoundedCornerShape(16.dp))
-                            .clickable { onSelectAddress(addr.id) }
+                            .clickable(role = Role.RadioButton) { onSelectAddress(addr.id) }
                     ) {
                         Row(
                             modifier = Modifier.padding(16.dp),
@@ -774,7 +805,7 @@ fun QuickAddressPickerSheet(
                         ) {
                             Icon(
                                 imageVector = if (addr.defaultAddress) Icons.Filled.CheckCircle else Icons.Filled.LocationOn,
-                                contentDescription = null,
+                                contentDescription = if (addr.defaultAddress) "Selected default address" else null,
                                 tint = if (addr.defaultAddress) BrandBlue else InkMuted
                             )
                             Spacer(modifier = Modifier.width(12.dp))
@@ -804,20 +835,25 @@ fun QuickAddressPickerSheet(
             ) {
                 Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(6.dp))
-                Text("Add New Address", fontWeight = FontWeight.Bold)
+                Text(
+                    text = if (isGuestMode) "Sign In to Save Address" else "Add New Address",
+                    fontWeight = FontWeight.Bold
+                )
             }
             Spacer(modifier = Modifier.height(24.dp))
         }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun MbFooter(
     onNavigate: (AppPage) -> Unit
 ) {
     val context = LocalContext.current
+    val palette = LocalStorefrontThemePalette.current
     Surface(
-        color = SurfaceWhite,
+        color = palette.surface,
         border = BorderStroke(1.dp, BorderHairline),
         shape = RoundedCornerShape(22.dp),
         modifier = Modifier
@@ -828,7 +864,7 @@ fun MbFooter(
             Text(
                 text = BusinessInfo.NAME,
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                color = InkPrimary
+                color = palette.textPrimary
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
@@ -851,9 +887,9 @@ fun MbFooter(
                         }
                     },
                     shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = BrandBlue, contentColor = Color.White),
+                    colors = ButtonDefaults.buttonColors(containerColor = palette.primary, contentColor = Color.White),
                     contentPadding = PaddingValues(vertical = 12.dp),
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp)
                 ) {
                     Icon(Icons.Filled.Call, contentDescription = null, modifier = Modifier.size(17.dp))
                     Spacer(modifier = Modifier.width(6.dp))
@@ -868,26 +904,45 @@ fun MbFooter(
                     border = BorderStroke(1.dp, BorderStrong),
                     shape = RoundedCornerShape(14.dp),
                     contentPadding = PaddingValues(vertical = 12.dp),
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp)
                 ) {
                     Text("WhatsApp", fontWeight = FontWeight.Bold, color = ActionGreen)
                 }
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
-            HorizontalDivider(color = BorderHairline)
             Spacer(modifier = Modifier.height(14.dp))
-            Row(
+            HorizontalDivider(color = BorderHairline)
+            Spacer(modifier = Modifier.height(6.dp))
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text("About Us", color = InkSecondary, style = MaterialTheme.typography.labelLarge, modifier = Modifier.clickable { onNavigate(AppPage.ABOUT) })
-                Text("Contact", color = InkSecondary, style = MaterialTheme.typography.labelLarge, modifier = Modifier.clickable { onNavigate(AppPage.CONTACT) })
-                Text("Help & FAQ", color = InkSecondary, style = MaterialTheme.typography.labelLarge, modifier = Modifier.clickable { onNavigate(AppPage.FAQ) })
-                Text("Directions", color = BrandBlue, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold), modifier = Modifier.clickable {
-                    val uri = Uri.parse("geo:0,0?q=${Uri.encode(BusinessInfo.MAPS_QUERY)}")
-                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, uri)) }
-                })
+                TextButton(onClick = { onNavigate(AppPage.ABOUT) }) {
+                    Text("About Us", color = InkSecondary, style = MaterialTheme.typography.labelLarge)
+                }
+                TextButton(onClick = { onNavigate(AppPage.CONTACT) }) {
+                    Text("Contact", color = InkSecondary, style = MaterialTheme.typography.labelLarge)
+                }
+                TextButton(onClick = { onNavigate(AppPage.FAQ) }) {
+                    Text("Help & FAQ", color = InkSecondary, style = MaterialTheme.typography.labelLarge)
+                }
+                TextButton(onClick = { onNavigate(AppPage.PRIVACY_POLICY) }) {
+                    Text("Privacy Policy", color = InkSecondary, style = MaterialTheme.typography.labelLarge)
+                }
+                TextButton(onClick = { onNavigate(AppPage.TERMS) }) {
+                    Text("Terms", color = InkSecondary, style = MaterialTheme.typography.labelLarge)
+                }
+                TextButton(
+                    onClick = {
+                        val mapsGeo = Uri.parse("geo:0,0?q=${Uri.encode(BusinessInfo.MAPS_QUERY)}")
+                        val mapsWeb = Uri.parse("https://www.google.com/maps/search/?api=1&query=${Uri.encode(BusinessInfo.MAPS_QUERY)}")
+                        if (runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, mapsGeo)) }.isFailure) {
+                            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, mapsWeb)) }
+                        }
+                    }
+                ) {
+                    Text("Directions", color = palette.primary, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold))
+                }
             }
         }
     }

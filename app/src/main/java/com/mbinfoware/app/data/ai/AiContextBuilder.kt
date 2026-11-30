@@ -148,12 +148,14 @@ object AiContextBuilder {
         val questionTokens = tokenize(cleanQuestion)
         val intents = classifyIntents(cleanQuestion, questionTokens, history)
 
-        // Isolate customer-scoped records defensively to currentUserId.
+        // Isolate customer-scoped records strictly to currentUserId (fail-closed when blank).
         val scopedOrders = scopeOrders(state.orders, currentUserId)
         val scopedTickets = scopeTickets(state.serviceTickets, currentUserId)
         val scopedQuotes = scopeQuotes(state.quotes, currentUserId)
-        val scopedProfile = state.userProfile?.takeIf {
-            currentUserId.isBlank() || it.userId.isBlank() || it.userId == currentUserId
+        val scopedProfile = if (currentUserId.isBlank()) {
+            null
+        } else {
+            state.userProfile?.takeIf { it.userId.isNotBlank() && it.userId == currentUserId }
         }
 
         // Fast path for pure greetings/thanks: ultra-small grounded header only.
@@ -230,12 +232,14 @@ object AiContextBuilder {
             contextBuilder.appendLine("=== SIGNED-IN CUSTOMER CONTEXT (PRIVATE) ===")
             contextBuilder.appendLine("Customer: ${scopedProfile?.name?.ifBlank { "Customer" } ?: "Customer"}")
 
-            if (AiIntent.CART_CHECKOUT in intents || AiIntent.ORDER_INQUIRY in intents ||
-                (AiIntent.STORE_INFO_OR_POLICY in intents && questionTokens.any { it in setOf("address", "delivery") })
-            ) {
+            if (AiIntent.CART_CHECKOUT in intents || AiIntent.ORDER_INQUIRY in intents) {
                 state.primaryAddress?.let { addr ->
                     contextBuilder.appendLine("Default Address: ${addr.label} - ${addr.street}, ${addr.city} ${addr.pincode}")
                 } ?: contextBuilder.appendLine("Default Address: Not saved yet (Account -> Manage Profile).")
+            } else if (AiIntent.STORE_INFO_OR_POLICY in intents && questionTokens.any { it in setOf("address", "delivery") }) {
+                state.primaryAddress?.let { addr ->
+                    contextBuilder.appendLine("Delivery Area: ${addr.city} (${addr.pincode})")
+                } ?: contextBuilder.appendLine("Delivery Area: Not saved yet.")
             }
 
             if (AiIntent.CART_CHECKOUT in intents) {
@@ -530,7 +534,7 @@ object AiContextBuilder {
     private fun StringBuilder.appendStoreHeader(compact: Boolean) {
         appendLine("=== M B INFOWARE STORE ===")
         appendLine("Store: ${BusinessInfo.NAME} (Est. ${BusinessInfo.ESTABLISHED}) | ${BusinessInfo.ADDRESS_SHORT} | Phone/WhatsApp: ${BusinessInfo.PHONE_DISPLAY}")
-        appendLine("Hours: ${BusinessInfo.HOURS} | Payment: Cash on Delivery ONLY | Tax/Shipping: 18% GST invoice; Free shipping >= ₹5,000 else ₹149; 25-min Surendranagar express dispatch.")
+        appendLine("Hours: ${BusinessInfo.HOURS} | Payment: Cash on Delivery ONLY | Tax/Shipping: Listed prices include 18% GST; Free shipping >= ₹5,000 taxable value else ₹149; 25-min Surendranagar express dispatch.")
         if (!compact) {
             appendLine("Full Address: ${BusinessInfo.ADDRESS_FULL} | Email: ${BusinessInfo.EMAIL}")
             appendLine("Printer Repair: HP, Canon, Epson, Brother, Samsung ink-tank & laser printers (bookable in Repair tab).")
@@ -614,18 +618,18 @@ object AiContextBuilder {
     }
 
     private fun scopeOrders(orders: List<OrderRecord>, currentUserId: String): List<OrderRecord> {
-        if (currentUserId.isBlank()) return orders
-        return orders.filter { it.userId.isBlank() || it.userId == currentUserId }
+        if (currentUserId.isBlank()) return emptyList()
+        return orders.filter { it.userId.isNotBlank() && it.userId == currentUserId }
     }
 
     private fun scopeTickets(tickets: List<ServiceTicket>, currentUserId: String): List<ServiceTicket> {
-        if (currentUserId.isBlank()) return tickets
-        return tickets.filter { it.userId.isBlank() || it.userId == currentUserId }
+        if (currentUserId.isBlank()) return emptyList()
+        return tickets.filter { it.userId.isNotBlank() && it.userId == currentUserId }
     }
 
     private fun scopeQuotes(quotes: List<QuoteRequest>, currentUserId: String): List<QuoteRequest> {
-        if (currentUserId.isBlank()) return quotes
-        return quotes.filter { it.userId.isBlank() || it.userId == currentUserId }
+        if (currentUserId.isBlank()) return emptyList()
+        return quotes.filter { it.userId.isNotBlank() && it.userId == currentUserId }
     }
 
     internal fun tokenize(text: String): Set<String> {

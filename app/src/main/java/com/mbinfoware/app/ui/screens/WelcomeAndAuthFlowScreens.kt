@@ -62,6 +62,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -103,7 +104,6 @@ import com.mbinfoware.app.data.model.BusinessInfo
 import com.mbinfoware.app.ui.theme.BorderHairline
 import com.mbinfoware.app.ui.theme.BrandBlue
 import com.mbinfoware.app.ui.theme.BrandBlueBorder
-import com.mbinfoware.app.ui.theme.BrandBlueDark
 import com.mbinfoware.app.ui.theme.BrandBlueSoft
 import com.mbinfoware.app.ui.theme.CanvasBg
 import com.mbinfoware.app.ui.theme.DangerBorder
@@ -132,14 +132,11 @@ private val WelcomeElectricEnd = Color(0xFF1D4ED8)
 
 /**
  * Typography-first minimalist M B Infoware Welcome Screen shown to unauthenticated users on first launch.
- *
- * Designed with generous negative space, understated vector contour lines and bottom flowing waves,
- * bold editorial hierarchy, three aligned service pillars, and an explicit "Get Started" CTA —
- * never triggering Google Sign-In automatically.
  */
 @Composable
 fun WelcomeLandingScreen(
-    onGetStarted: () -> Unit
+    onGetStarted: () -> Unit,
+    onBrowseAsGuest: (() -> Unit)? = null
 ) {
     var showHeader by remember { mutableStateOf(false) }
     var showHeroText by remember { mutableStateOf(false) }
@@ -172,10 +169,8 @@ fun WelcomeLandingScreen(
             )
             .testTag("welcome_landing_screen")
     ) {
-        // Understated native decorative wave canvas (edge-to-edge upper-right contours + bottom flowing shapes)
         WelcomeMinimalistWaveBackdrop(modifier = Modifier.fillMaxSize())
 
-        // Foreground content safely padded from display cutouts, status bar, and gesture nav bar
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
@@ -221,7 +216,6 @@ fun WelcomeLandingScreen(
                     ),
                 verticalArrangement = Arrangement.SpaceBetween
             ) {
-                // A. Compact Brand Header
                 AnimatedVisibility(
                     visible = showHeader,
                     enter = fadeIn(tween(300, easing = FastOutSlowInEasing))
@@ -231,14 +225,12 @@ fun WelcomeLandingScreen(
 
                 Spacer(modifier = Modifier.height(if (isCompactHeight) 24.dp else 44.dp))
 
-                // B. Editorial Headline, Accent Rule & Description (Primary Visual Focus)
                 AnimatedVisibility(
                     visible = showHeroText,
                     enter = fadeIn(tween(380, easing = FastOutSlowInEasing)) +
                         slideInVertically(tween(380, easing = FastOutSlowInEasing)) { it / 8 }
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
-                        // Outlined ecosystem capsule
                         Surface(
                             shape = CircleShape,
                             color = SurfaceWhite.copy(alpha = 0.88f),
@@ -258,7 +250,6 @@ fun WelcomeLandingScreen(
 
                         Spacer(modifier = Modifier.height(if (isCompactHeight) 16.dp else 22.dp))
 
-                        // Bold Display Headline
                         Text(
                             text = buildAnnotatedString {
                                 withStyle(SpanStyle(color = WelcomeNavyInk)) {
@@ -280,7 +271,6 @@ fun WelcomeLandingScreen(
 
                         Spacer(modifier = Modifier.height(if (isCompactHeight) 14.dp else 18.dp))
 
-                        // Minimal electric-blue accent rule
                         Box(
                             modifier = Modifier
                                 .width(56.dp)
@@ -295,7 +285,6 @@ fun WelcomeLandingScreen(
 
                         Spacer(modifier = Modifier.height(if (isCompactHeight) 16.dp else 22.dp))
 
-                        // Concise ecosystem description
                         Text(
                             text = stringResource(R.string.welcome_description),
                             style = MaterialTheme.typography.bodyLarge.copy(
@@ -310,7 +299,6 @@ fun WelcomeLandingScreen(
 
                 Spacer(modifier = Modifier.height(if (isCompactHeight) 24.dp else 36.dp))
 
-                // C. Three Horizontally Aligned Service Highlights with Hairline Dividers
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -341,7 +329,6 @@ fun WelcomeLandingScreen(
 
                 Spacer(modifier = Modifier.height(if (isCompactHeight) 26.dp else 40.dp))
 
-                // D. Primary CTA + Trust Statement
                 AnimatedVisibility(
                     visible = showCta,
                     enter = fadeIn(tween(340, easing = FastOutSlowInEasing)) +
@@ -356,7 +343,23 @@ fun WelcomeLandingScreen(
                             onClick = onGetStarted
                         )
 
-                        Spacer(modifier = Modifier.height(16.dp))
+                        if (onBrowseAsGuest != null) {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            TextButton(
+                                onClick = onBrowseAsGuest,
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("welcome_browse_guest_button")
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.welcome_cta_browse_guest),
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                    color = BrandBlue
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(8.dp))
 
                         Text(
                             text = stringResource(R.string.welcome_footer_reassurance),
@@ -369,7 +372,6 @@ fun WelcomeLandingScreen(
                             modifier = Modifier.testTag("welcome_trust_statement")
                         )
 
-                        // Extra breathing room so bottom decorative wave stays gracefully below text
                         Spacer(modifier = Modifier.height(if (isCompactHeight) 18.dp else 34.dp))
                     }
                 }
@@ -560,18 +562,12 @@ private fun WelcomePrimaryCtaButton(
     }
 }
 
-/**
- * Subtle vector decorative background matching the reference aesthetic:
- * - Whisper-light parallel curved contour wave lines sweeping from the upper-right corner.
- * - Soft layered translucent blue waves anchoring the bottom edge without distracting from content.
- */
 @Composable
 private fun WelcomeMinimalistWaveBackdrop(modifier: Modifier = Modifier) {
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
 
-        // 1. Airy soft blue ambient wash in the upper-right corner
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(
@@ -586,7 +582,6 @@ private fun WelcomeMinimalistWaveBackdrop(modifier: Modifier = Modifier) {
             center = Offset(w * 0.96f, h * 0.14f)
         )
 
-        // 2. Fine parallel curved contour lines flowing from top-right edge
         val contourCount = 15
         val strokePx = 1.dp.toPx()
         for (i in 0 until contourCount) {
@@ -621,7 +616,6 @@ private fun WelcomeMinimalistWaveBackdrop(modifier: Modifier = Modifier) {
             )
         }
 
-        // 3. Soft layered flowing waves along the bottom edge
         val backWave = Path().apply {
             moveTo(0f, h * 0.91f)
             cubicTo(
@@ -701,12 +695,8 @@ private fun WelcomeMinimalistWaveBackdrop(modifier: Modifier = Modifier) {
 }
 
 /**
- * Dedicated Authentication Selection Screen reached after tapping "Get Started"
- * or when redirected from an expired/revoked session.
- *
- * Displays only authentication providers genuinely supported by the app backend (Google Sign-In
- * via Jetpack Credential Manager + Firebase Auth), along with loading/error recovery states,
- * back navigation to Welcome, and interactive Terms of Service & Privacy Policy sheets.
+ * Dedicated Authentication Selection Screen reached after tapping "Get Started",
+ * when redirected from an expired/revoked session, or when signing in from Guest Mode.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -719,7 +709,9 @@ fun AuthSelectionScreen(
     onBack: () -> Unit,
     onContinueWithGoogle: () -> Unit,
     onDismissSessionNotice: () -> Unit,
-    onDismissError: () -> Unit
+    onDismissError: () -> Unit,
+    customSubtitle: String? = null,
+    onContinueAsGuest: (() -> Unit)? = null
 ) {
     var activeLegalDoc by remember { mutableStateOf<LegalDocumentType?>(null) }
     var contentVisible by remember { mutableStateOf(false) }
@@ -751,7 +743,6 @@ fun AuthSelectionScreen(
             verticalArrangement = Arrangement.SpaceBetween
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
-                // Top navigation bar with 48dp accessible back affordance + brand mark
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -828,14 +819,13 @@ fun AuthSelectionScreen(
                         )
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
-                            text = stringResource(R.string.auth_subtitle),
+                            text = customSubtitle ?: stringResource(R.string.auth_subtitle),
                             style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 22.sp),
                             color = InkSecondary
                         )
                     }
                 }
 
-                // Expired session or signed-out notice banner
                 AnimatedVisibility(
                     visible = sessionNotice != null,
                     enter = fadeIn(tween(220)) + expandVertically(),
@@ -870,7 +860,7 @@ fun AuthSelectionScreen(
                                 )
                                 IconButton(
                                     onClick = onDismissSessionNotice,
-                                    modifier = Modifier.size(40.dp)
+                                    modifier = Modifier.size(48.dp)
                                 ) {
                                     Icon(
                                         imageVector = Icons.Filled.Close,
@@ -886,7 +876,6 @@ fun AuthSelectionScreen(
 
                 Spacer(modifier = Modifier.height(24.dp))
 
-                // Main Authentication Card
                 Card(
                     shape = RoundedCornerShape(24.dp),
                     colors = CardDefaults.cardColors(containerColor = SurfaceWhite),
@@ -899,7 +888,6 @@ fun AuthSelectionScreen(
                             .fillMaxWidth()
                             .padding(22.dp)
                     ) {
-                        // Primary Supported Option: Continue with Google
                         Button(
                             onClick = onContinueWithGoogle,
                             enabled = !isAuthInProgress,
@@ -956,7 +944,26 @@ fun AuthSelectionScreen(
                             }
                         }
 
-                        // Recoverable Error Banner (network error, cancelled sign-in, invalid credentials)
+                        if (onContinueAsGuest != null) {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            OutlinedButton(
+                                onClick = onContinueAsGuest,
+                                enabled = !isAuthInProgress,
+                                shape = RoundedCornerShape(16.dp),
+                                border = BorderStroke(1.dp, BrandBlueBorder),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(50.dp)
+                                    .testTag("auth_continue_guest_button")
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.welcome_cta_browse_guest),
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                    color = BrandBlue
+                                )
+                            }
+                        }
+
                         AnimatedVisibility(
                             visible = errorMessage != null,
                             enter = fadeIn(tween(220)) + expandVertically(),
@@ -1063,7 +1070,6 @@ fun AuthSelectionScreen(
                 }
             }
 
-            // Terms of Service & Privacy Policy Footer (interactive sheets — no dead links)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1137,9 +1143,6 @@ fun AuthSelectionScreen(
     }
 }
 
-/**
- * Crisp 4-color Google "G" vector drawn on Compose Canvas without external image dependencies.
- */
 @Composable
 private fun GoogleGMark(modifier: Modifier = Modifier) {
     Canvas(modifier = modifier) {
@@ -1148,7 +1151,6 @@ private fun GoogleGMark(modifier: Modifier = Modifier) {
         val arcSize = Size(size.width - strokeWidth, size.height - strokeWidth)
         val topLeft = Offset(inset, inset)
 
-        // Red top-left arc
         drawArc(
             color = Color(0xFFEA4335),
             startAngle = 215f,
@@ -1158,7 +1160,6 @@ private fun GoogleGMark(modifier: Modifier = Modifier) {
             size = arcSize,
             style = Stroke(width = strokeWidth, cap = StrokeCap.Butt)
         )
-        // Yellow left arc
         drawArc(
             color = Color(0xFFFBBC05),
             startAngle = 140f,
@@ -1168,7 +1169,6 @@ private fun GoogleGMark(modifier: Modifier = Modifier) {
             size = arcSize,
             style = Stroke(width = strokeWidth, cap = StrokeCap.Butt)
         )
-        // Green bottom arc
         drawArc(
             color = Color(0xFF34A853),
             startAngle = 42f,
@@ -1178,7 +1178,6 @@ private fun GoogleGMark(modifier: Modifier = Modifier) {
             size = arcSize,
             style = Stroke(width = strokeWidth, cap = StrokeCap.Butt)
         )
-        // Blue right arc
         drawArc(
             color = Color(0xFF4285F4),
             startAngle = -5f,
@@ -1188,7 +1187,6 @@ private fun GoogleGMark(modifier: Modifier = Modifier) {
             size = arcSize,
             style = Stroke(width = strokeWidth, cap = StrokeCap.Butt)
         )
-        // Blue horizontal crossbar of 'G'
         val centerY = size.height / 2f
         drawLine(
             color = Color(0xFF4285F4),
@@ -1212,25 +1210,25 @@ private fun LegalDocumentSheetContent(
     val sections = remember(type) {
         when (type) {
             LegalDocumentType.TERMS -> listOf(
-                "1. Storefront & Genuine Products" to
-                    "${BusinessInfo.NAME} (${BusinessInfo.ADDRESS_SHORT}) supplies genuine OEM printers, laptops, desktops, toners, and IT accessories with manufacturer warranty where applicable.",
-                "2. Orders, Pricing & GST Invoicing" to
-                    "Displayed prices include applicable taxes unless noted otherwise. Cash on Delivery (COD) and GST tax invoices are confirmed upon order acceptance and local stock availability.",
-                "3. Repair & Maintenance Services" to
-                    "Service tickets booked through the app are inspected by certified technicians. Diagnostic estimates are shared with you prior to paid component replacement.",
-                "4. Account Responsibility" to
-                    "Your account is secured via Google Sign-In. Please keep your delivery contact details accurate so orders and repair updates reach you smoothly."
+                "1. GST-Inclusive Pricing & Delivery Fees" to
+                    "All product prices shown in ${BusinessInfo.NAME} are in Indian Rupees (₹) and already include 18% GST (9% CGST + 9% SGST). Orders ≥ ₹5,000 taxable value receive FREE delivery; smaller orders include ₹149 shipping. Payment is Cash on Delivery.",
+                "2. Express Surendranagar Dispatch & Courier" to
+                    "Express 25–30 minute local delivery applies across Surendranagar & Wadhwan pincodes (363001, 363002, 363030, 363035) Monday–Saturday, 10:00 AM–7:00 PM. Outside pincodes ship via standard courier.",
+                "3. Repair Services & OEM Warranties" to
+                    "Service tickets booked through the app are inspected by certified technicians. Genuine OEM products carry official manufacturer warranties.",
+                "4. AI Store Assistant Disclaimer" to
+                    "AI Assistant replies help you browse and compare products. Final prices and stock at Checkout are authoritative, and any AI response can be flagged directly in-chat."
             )
 
             LegalDocumentType.PRIVACY -> listOf(
                 "1. Information We Collect" to
-                    "When you sign in with Google, we receive your name, email address, and Google account identifier to create your ${BusinessInfo.NAME} profile. Delivery phone numbers, addresses, orders, repair tickets, and store assistant chats are stored securely in Cloud Firestore.",
-                "2. How We Use Your Data" to
-                    "Your data is used strictly to fulfill orders, generate GST invoices, coordinate delivery and repair services, and maintain your saved cart, wishlist, and assistant history.",
-                "3. Security & Data Protection" to
-                    "Authentication is handled through Google Sign-In and Firebase Authentication. We never sell or share your personal details with third-party advertisers.",
-                "4. Contact & Data Requests" to
-                    "For privacy questions or account data deletion requests, contact ${BusinessInfo.EMAIL} or call ${BusinessInfo.PHONE_DISPLAY}."
+                    "When you sign in with Google, we receive your name, email address, and Google account identifier to create your ${BusinessInfo.NAME} profile. Delivery phone numbers, addresses, orders, repair tickets, bulk quotes, and store assistant chats are stored securely in Cloud Firestore.",
+                "2. How We Use Your Data & AI Processing" to
+                    "Your data is used strictly to fulfill orders, issue GST-inclusive bills, coordinate repair services, and ground our AI Store Assistant via Google Firebase AI Logic. We never sell or share your personal details with advertisers.",
+                "3. Security & Sign-Out Cache Wipe" to
+                    "Data is encrypted in transit over HTTPS/TLS with strict per-user access isolation. Signing out clears cached personal data from this device.",
+                "4. Account & Data Deletion" to
+                    "You can permanently delete your account and personal data anytime in Account -> Manage Profile -> Delete Account & Data, or contact ${BusinessInfo.EMAIL} / ${BusinessInfo.PHONE_DISPLAY}."
             )
         }
     }

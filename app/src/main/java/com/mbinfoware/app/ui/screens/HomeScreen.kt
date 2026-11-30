@@ -114,7 +114,7 @@ fun HomeScreen(
             .fillMaxSize()
             .background(palette.background)
             .testTag("home_sections_list"),
-        contentPadding = PaddingValues(top = 18.dp, bottom = if (state.cartCount > 0) 114.dp else 32.dp),
+        contentPadding = PaddingValues(top = 18.dp, bottom = if (state.cartCount > 0) 114.dp else 84.dp),
         verticalArrangement = Arrangement.spacedBy(24.dp)
     ) {
         items(

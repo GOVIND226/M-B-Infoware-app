@@ -32,6 +32,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Email
@@ -63,6 +64,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -110,17 +112,20 @@ fun ProfileManagementScreen(
     onAddAddress: (label: String, recipient: String, phone: String, street: String, city: String, pincode: String, setAsDefault: Boolean) -> Unit,
     onUpdateAddress: (addressId: String, label: String, recipient: String, phone: String, street: String, city: String, pincode: String, setAsDefault: Boolean) -> Unit,
     onSelectDefaultAddress: (String) -> Unit,
-    onDeleteAddress: (String) -> Unit
+    onDeleteAddress: (String) -> Unit,
+    onDeleteAccount: () -> Unit = {}
 ) {
-    BackHandler { onBack() }
-
     val profile = state.userProfile
-    var fullName by remember(profile?.name) { mutableStateOf(profile?.name.orEmpty()) }
-    var phoneNumber by remember(profile?.phone) { mutableStateOf(profile?.phone.orEmpty()) }
+    var fullName by rememberSaveable(profile?.name) { mutableStateOf(profile?.name.orEmpty()) }
+    var phoneNumber by rememberSaveable(profile?.phone) { mutableStateOf(profile?.phone.orEmpty()) }
 
-    var isEditorOpen by remember { mutableStateOf(false) }
-    var editingAddress by remember { mutableStateOf<SavedAddress?>(null) }
+    var isEditorOpen by rememberSaveable { mutableStateOf(false) }
+    var editingAddressId by rememberSaveable { mutableStateOf<String?>(null) }
+    val editingAddress = remember(editingAddressId, state.addresses) {
+        state.addresses.firstOrNull { it.id == editingAddressId }
+    }
     var pendingDeleteAddress by remember { mutableStateOf<SavedAddress?>(null) }
+    var showDeleteAccountConfirm by rememberSaveable { mutableStateOf(false) }
 
     val nameValid = fullName.trim().length in 1..100
     val phoneValid = InputValidators.isValidOptionalPhone(phoneNumber)
@@ -137,7 +142,7 @@ fun ProfileManagementScreen(
     ) {
         // Clean Top Bar
         Surface(color = SurfaceWhite, shadowElevation = 1.dp) {
-            Column(modifier = Modifier.fillMaxWidth().statusBarsPadding()) {
+            Column(modifier = Modifier.fillMaxWidth()) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -204,8 +209,7 @@ fun ProfileManagementScreen(
             LazyColumn(
                 modifier = Modifier
                     .widthIn(max = 600.dp)
-                    .fillMaxSize()
-                    .navigationBarsPadding(),
+                    .fillMaxSize(),
                 contentPadding = PaddingValues(horizontal = 18.dp, vertical = 18.dp),
                 verticalArrangement = Arrangement.spacedBy(18.dp)
             ) {
@@ -415,7 +419,7 @@ fun ProfileManagementScreen(
                                 .height(48.dp)
                                 .clip(RoundedCornerShape(12.dp))
                                 .clickable {
-                                    editingAddress = null
+                                    editingAddressId = null
                                     isEditorOpen = true
                                 }
                                 .testTag("profile_add_address_button")
@@ -484,7 +488,7 @@ fun ProfileManagementScreen(
                                 Spacer(modifier = Modifier.height(16.dp))
                                 Button(
                                     onClick = {
-                                        editingAddress = null
+                                        editingAddressId = null
                                         isEditorOpen = true
                                     },
                                     shape = RoundedCornerShape(14.dp),
@@ -508,7 +512,7 @@ fun ProfileManagementScreen(
                             isBusy = state.isBusy,
                             onSetDefault = { onSelectDefaultAddress(addr.id) },
                             onEdit = {
-                                editingAddress = addr
+                                editingAddressId = addr.id
                                 isEditorOpen = true
                             },
                             onDelete = { pendingDeleteAddress = addr }
@@ -568,6 +572,25 @@ fun ProfileManagementScreen(
                         }
                     }
                 }
+
+                // 4. Account Deletion Card (Google Play User Data Policy)
+                item {
+                    OutlinedButton(
+                        onClick = { showDeleteAccountConfirm = true },
+                        enabled = !state.isBusy,
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(1.dp, DangerBorder),
+                        colors = ButtonDefaults.outlinedButtonColors(containerColor = DangerSoft, contentColor = DangerRed),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp)
+                            .testTag("profile_delete_account_button")
+                    ) {
+                        Icon(Icons.Filled.DeleteForever, contentDescription = null, tint = DangerRed, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Delete Account & Personal Data", fontWeight = FontWeight.Bold, color = DangerRed)
+                    }
+                }
             }
         }
     }
@@ -595,9 +618,10 @@ fun ProfileManagementScreen(
     pendingDeleteAddress?.let { toDelete ->
         AlertDialog(
             onDismissRequest = { pendingDeleteAddress = null },
-            title = { Text("Remove this address?", fontWeight = FontWeight.Bold) },
+            containerColor = SurfaceWhite,
+            title = { Text("Remove this address?", fontWeight = FontWeight.Bold, color = InkPrimary) },
             text = {
-                Text("Delete \"${toDelete.label}\" (${toDelete.street}, ${toDelete.city}) from your saved delivery addresses?")
+                Text("Delete \"${toDelete.label}\" (${toDelete.street}, ${toDelete.city}) from your saved delivery addresses?", color = InkSecondary)
             },
             confirmButton = {
                 Button(
@@ -613,8 +637,19 @@ fun ProfileManagementScreen(
             },
             dismissButton = {
                 TextButton(onClick = { pendingDeleteAddress = null }) {
-                    Text("Cancel")
+                    Text("Cancel", color = InkSecondary)
                 }
+            }
+        )
+    }
+
+    if (showDeleteAccountConfirm) {
+        DeleteAccountConfirmationDialog(
+            isBusy = state.isBusy,
+            onDismiss = { showDeleteAccountConfirm = false },
+            onConfirmDelete = {
+                showDeleteAccountConfirm = false
+                onDeleteAccount()
             }
         )
     }
@@ -763,28 +798,28 @@ fun AddressEditorBottomSheet(
 ) {
     val presetLabels = listOf("Home", "Office", "Shop", "Other")
     val existingLabel = initialAddress?.label ?: "Home"
-    var selectedPreset by remember(initialAddress?.id) {
+    var selectedPreset by rememberSaveable(initialAddress?.id) {
         mutableStateOf(if (existingLabel in presetLabels) existingLabel else "Other")
     }
-    var customLabel by remember(initialAddress?.id) {
+    var customLabel by rememberSaveable(initialAddress?.id) {
         mutableStateOf(if (existingLabel in presetLabels) "" else existingLabel)
     }
-    var recipient by remember(initialAddress?.id) {
+    var recipient by rememberSaveable(initialAddress?.id) {
         mutableStateOf(initialAddress?.recipientName ?: defaultRecipientName)
     }
-    var phone by remember(initialAddress?.id) {
+    var phone by rememberSaveable(initialAddress?.id) {
         mutableStateOf(initialAddress?.phone ?: defaultProfilePhone)
     }
-    var street by remember(initialAddress?.id) {
+    var street by rememberSaveable(initialAddress?.id) {
         mutableStateOf(initialAddress?.street.orEmpty())
     }
-    var city by remember(initialAddress?.id) {
+    var city by rememberSaveable(initialAddress?.id) {
         mutableStateOf(initialAddress?.city ?: BusinessInfo.CITY)
     }
-    var pincode by remember(initialAddress?.id) {
+    var pincode by rememberSaveable(initialAddress?.id) {
         mutableStateOf(initialAddress?.pincode ?: BusinessInfo.PINCODE)
     }
-    var setAsDefault by remember(initialAddress?.id) {
+    var setAsDefault by rememberSaveable(initialAddress?.id) {
         mutableStateOf(initialAddress?.defaultAddress ?: true)
     }
 

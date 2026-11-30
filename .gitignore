@@ -8,15 +8,25 @@ captures/
 .externalNativeBuild/
 .cxx/
 local.properties
+keystore.properties
 .idea/
+.vscode/
 
-# Keystores (keep debug.keystore.base64)
+# Keystores & Credentials
 *.jks
+*.keystore
 debug.keystore
+service-account*.json
+app/google-services.json
 
-# OS
+# Node / Firebase Functions & Emulator
+node_modules/
+functions/node_modules/
+functions/lib/
+*-debug.log
+.firebase/
+
+# AI Studio & OS Scratch
+.aistudio/
 .DS_Store
 Thumbs.db
-
-# Firebase CLI Debug Logs
-*-debug.log

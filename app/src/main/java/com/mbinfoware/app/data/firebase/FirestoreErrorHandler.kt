@@ -4,8 +4,8 @@ import android.util.Log
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.mbinfoware.app.BuildConfig
 import kotlinx.coroutines.CancellationException
-import org.json.JSONArray
 import org.json.JSONObject
 
 enum class OperationType(val value: String) {
@@ -18,7 +18,8 @@ enum class OperationType(val value: String) {
 }
 
 /**
- * Standardized structured JSON Firestore error logger required for zero-trust observability.
+ * Privacy-hardened Firestore error logger: never writes customer email addresses, raw UIDs, or
+ * PII paths to system Logcat in production release builds.
  */
 fun handleFirestoreError(
     exception: Throwable,
@@ -30,30 +31,25 @@ fun handleFirestoreError(
         ?: causes.firstOrNull { it !is CancellationException }
         ?: exception
 
-    val currentUser = Firebase.auth.currentUser
-    val providerInfoList = currentUser?.providerData?.map { provider ->
-        JSONObject().apply {
-            put("providerId", provider.providerId)
-            put("email", provider.email)
-        }
-    } ?: emptyList()
-
-    val authInfoJson = JSONObject().apply {
-        put("userId", currentUser?.uid)
-        put("email", currentUser?.email)
-        put("emailVerified", currentUser?.isEmailVerified)
-        put("tenantId", currentUser?.tenantId)
-        put("providerInfo", JSONArray(providerInfoList))
-    }
+    val firestoreCode = (rootError as? FirebaseFirestoreException)?.code?.name ?: "NON_FIRESTORE"
+    val collectionPrefix = path?.substringBefore("/")?.take(32) ?: "unknown"
 
     val errorInfoJson = JSONObject().apply {
-        put("error", rootError.message ?: rootError.toString())
+        put("code", firestoreCode)
         put("operationType", operationType.value)
-        put("path", path)
-        put("authInfo", authInfoJson)
+        put("collection", collectionPrefix)
+        put("signedIn", Firebase.auth.currentUser != null)
+        if (BuildConfig.DEBUG) {
+            put("error", rootError.message ?: rootError.toString())
+            put("debugPath", path)
+        }
     }
 
     val jsonString = errorInfoJson.toString()
-    Log.e("FirestoreError", "Firestore Error: $jsonString")
+    if (BuildConfig.DEBUG) {
+        Log.e("FirestoreError", "Firestore Error: $jsonString")
+    } else {
+        Log.w("FirestoreError", "Firestore op=${operationType.value} col=$collectionPrefix code=$firestoreCode")
+    }
     return jsonString
 }

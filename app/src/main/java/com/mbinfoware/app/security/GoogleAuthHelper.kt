@@ -2,6 +2,7 @@ package com.mbinfoware.app.security
 
 import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.util.Log
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
@@ -22,6 +23,7 @@ import com.google.firebase.auth.FirebaseAuthInvalidUserException
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.auth
+import com.google.firebase.firestore.FirebaseFirestore
 import com.mbinfoware.app.R
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
@@ -31,7 +33,14 @@ import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.io.IOException
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
 
 /**
  * Classifies Credential Manager and Firebase Auth exceptions into clear, recoverable user messages.
@@ -123,7 +132,7 @@ fun attemptAutoSignIn(
 
     scope.launch {
         try {
-            val activity = context as? Activity
+            val activity = context.findActivity()
             val cred = credentialManager.getCredential(activity ?: context, request).credential
             if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                 val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
@@ -170,7 +179,7 @@ fun onGoogleSignInClicked(
 
     scope.launch {
         try {
-            val activity = context as? Activity
+            val activity = context.findActivity()
             if (activity == null) {
                 reportError(AuthErrorFeedback("Unable to open sign-in right now. Please reopen the app and try again."))
                 return@launch
@@ -184,33 +193,60 @@ fun onGoogleSignInClicked(
                 reportError(AuthErrorFeedback("Unexpected credential type received. Please try signing in with Google again."))
             }
         } catch (e: GetCredentialCancellationException) {
-            Log.w("Auth", "Google Sign-In flow cancelled or dismissed: ${e.message}")
+            runCatching { Log.w("Auth", "Google Sign-In flow cancelled or dismissed") }
             onAuthCancelled()
         } catch (e: Exception) {
-            Log.e("Auth", "Google Sign-In failed", e)
+            runCatching { Log.e("Auth", "Google Sign-In failed") }
             reportError(classifyGoogleAuthError(e))
         }
     }
 }
 
 /**
- * Clean sign-out inside NonCancellable to clear Credential Manager state before signing out of Firebase.
+ * Clean sign-out inside NonCancellable: stops streams, clears Credential Manager, signs out of
+ * Firebase Auth, and wipes local Firestore SQLite & clock caches so zero PII remains on shared devices.
  */
 fun signOutSafely(
     credentialManager: CredentialManager,
     scope: CoroutineScope,
+    context: Context? = null,
+    beforeClearPersistence: () -> Unit = {},
     onSignOutComplete: () -> Unit = {}
 ) {
     scope.launch {
         withContext(NonCancellable) {
             try {
+                beforeClearPersistence()
+            } catch (_: Exception) {
+            }
+            try {
                 credentialManager.clearCredentialState(ClearCredentialStateRequest())
-            } catch (e: Exception) {
-                Log.w("Auth", "Failed to clear credential state: ${e.message}")
+            } catch (_: Exception) {
+                runCatching { Log.w("Auth", "Failed to clear credential state") }
             } finally {
                 Firebase.auth.signOut()
+                if (context != null) {
+                    wipeLocalUserCachesBestEffort(context.applicationContext)
+                }
                 onSignOutComplete()
             }
         }
+    }
+}
+
+internal suspend fun wipeLocalUserCachesBestEffort(appContext: Context) {
+    runCatching {
+        val dbId = appContext.getString(R.string.firestore_database_id)
+        val firestore = if (dbId.isNotBlank() && dbId != "(default)") {
+            FirebaseFirestore.getInstance(dbId)
+        } else {
+            FirebaseFirestore.getInstance()
+        }
+        firestore.terminate().await()
+        firestore.clearPersistence().await()
+    }
+    runCatching {
+        val rcDir = File(appContext.noBackupFilesDir, "mb_infoware_remote_config")
+        File(rcDir, "clock_snapshot.json").delete()
     }
 }

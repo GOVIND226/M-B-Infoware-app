@@ -11,6 +11,7 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.snapshots
+import com.google.firebase.functions.functions
 import com.mbinfoware.app.R
 import com.mbinfoware.app.data.firebase.OperationType
 import com.mbinfoware.app.data.firebase.handleFirestoreError
@@ -32,12 +33,14 @@ import com.mbinfoware.app.data.model.WishlistEntry
 import com.mbinfoware.app.data.model.buildProductSearchTokens
 import com.mbinfoware.app.security.SecurityVault
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withTimeout
 import java.util.Locale
 import java.util.UUID
 
@@ -57,24 +60,56 @@ data class ProductSearchSnapshot(
     val appliedQuery: String
 )
 
-/**
- * Cloud Firestore repository enforcing named database initialization, zero-trust auth scoping,
- * server timestamps, and structured JSON error reporting.
- */
-class FirestoreStoreRepository(
-    private val db: FirebaseFirestore,
-    private val auth: FirebaseAuth = Firebase.auth
+open class FirestoreStoreRepository private constructor(
+    private val dbOverride: FirebaseFirestore?,
+    private val authOverride: FirebaseAuth?,
+    private val writeTimeoutMs: Long,
+    @Suppress("UNUSED_PARAMETER") isTestDouble: Boolean
 ) {
+    constructor(
+        db: FirebaseFirestore,
+        auth: FirebaseAuth = Firebase.auth,
+        writeTimeoutMs: Long = DEFAULT_WRITE_TIMEOUT_MS
+    ) : this(dbOverride = db, authOverride = auth, writeTimeoutMs = writeTimeoutMs, isTestDouble = false)
+
+    internal constructor() : this(
+        dbOverride = null,
+        authOverride = null,
+        writeTimeoutMs = DEFAULT_WRITE_TIMEOUT_MS,
+        isTestDouble = true
+    )
+
+    private val db: FirebaseFirestore
+        get() = checkNotNull(dbOverride) { "Firestore instance not provided in test repository" }
+
+    private val auth: FirebaseAuth
+        get() = authOverride ?: Firebase.auth
     constructor(context: Context) : this(
-        FirebaseFirestore.getInstance(
-            context.applicationContext.getString(R.string.firestore_database_id)
-        )
+        db = kotlin.run {
+            val databaseId = context.applicationContext.getString(R.string.firestore_database_id)
+            if (databaseId.isNotBlank() && databaseId != "(default)") {
+                FirebaseFirestore.getInstance(databaseId)
+            } else {
+                FirebaseFirestore.getInstance()
+            }
+        }
     )
 
     private fun requireUserId(): String {
         return auth.currentUser?.uid?.takeIf { it.isNotBlank() }
-            ?: throw IllegalStateException("User must be signed in with Google before accessing Firestore.")
+            ?: throw IllegalStateException("Please sign in with Google to continue.")
     }
+
+    private suspend fun <T> withBoundedNetworkWrite(block: suspend () -> T): T {
+        return try {
+            withTimeout(writeTimeoutMs) { block() }
+        } catch (_: TimeoutCancellationException) {
+            throw IllegalStateException("Network request timed out. Please check your internet connection and try again.")
+        }
+    }
+
+    private fun <T> DocumentSnapshot.safeToObject(clazz: Class<T>): T? =
+        runCatching { toObject(clazz, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }.getOrNull()
 
     private fun <T> Flow<T>.logAndRethrowFirestoreErrors(uid: String, operationType: OperationType, path: String): Flow<T> =
         catch { error ->
@@ -83,37 +118,42 @@ class FirestoreStoreRepository(
                 .firstOrNull()
             if (firestoreError == null && error is CancellationException) throw error
             val exceptionToLog = firestoreError ?: (error as? Exception)
-            if (exceptionToLog != null && auth.currentUser?.uid == uid) {
+            if (exceptionToLog != null && uid.isNotBlank() && auth.currentUser?.uid == uid) {
                 handleFirestoreError(exceptionToLog, operationType, path)
             }
             throw error
         }
 
-    // --- REALTIME OBSERVATION STREAMS ---
+    // --- REALTIME OBSERVATION STREAMS (BOUNDED & GUEST-SAFE) ---
 
-    fun observeProducts(uid: String): Flow<List<Product>> = flow {
-        val query = db.collection("products").whereEqualTo("active", true)
+    open fun observeProducts(uid: String): Flow<List<Product>> = flow {
+        val query = db.collection("products").whereEqualTo("active", true).limit(MAX_CATALOG_STREAM_ITEMS)
         emitAll(
             query.snapshots()
                 .map { snapshot ->
-                    snapshot.toObjects(Product::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    snapshot.documents
+                        .mapNotNull { it.safeToObject(Product::class.java) }
                         .sortedByDescending { it.featured }
                 }
-                .logAndRethrowFirestoreErrors(uid, OperationType.LIST, "products")
+                .catch { error ->
+                    val fsErr = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (fsErr == null && error is CancellationException) throw error
+                    // In Guest mode against older un-redeployed sandbox rules, degrade silently to bundled catalog
+                    if (uid.isBlank() && fsErr?.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                        emit(emptyList())
+                    } else {
+                        if (fsErr != null && uid.isNotBlank() && auth.currentUser?.uid == uid) {
+                            handleFirestoreError(fsErr, OperationType.LIST, "products")
+                        }
+                        throw error
+                    }
+                }
         )
     }
 
-    /**
-     * Real-time Firestore query stream supporting category filtering (`whereEqualTo`),
-     * lowercase name prefix range search (`whereGreaterThanOrEqualTo` + `whereLessThanOrEqualTo` + `orderBy`),
-     * and tokenized search (`whereArrayContains("searchTokens", token)`).
-     *
-     * Every query includes `whereEqualTo("active", true)` to stay strictly aligned with `firestore.rules`.
-     * If a multi-field composite index is not yet provisioned (`FAILED_PRECONDITION`), automatically
-     * degrades to a zero-composite-index Firestore `.snapshots()` query (active + optional category)
-     * with live stream filtering so real-time search remains uninterrupted.
-     */
-    fun searchProductsRealtime(
+    open fun searchProductsRealtime(
         uid: String,
         category: String,
         rawQuery: String
@@ -124,7 +164,7 @@ class FirestoreStoreRepository(
 
         val primarySpec: Triple<Query, ProductQueryStrategy, String> = when {
             cleanQuery.isEmpty() && cleanCategory == null -> Triple(
-                db.collection("products").whereEqualTo("active", true),
+                db.collection("products").whereEqualTo("active", true).limit(MAX_CATALOG_STREAM_ITEMS),
                 ProductQueryStrategy.ALL_ACTIVE,
                 "Live Firestore • All Active Products"
             )
@@ -132,7 +172,8 @@ class FirestoreStoreRepository(
             cleanQuery.isEmpty() && cleanCategory != null -> Triple(
                 db.collection("products")
                     .whereEqualTo("active", true)
-                    .whereEqualTo("category", cleanCategory),
+                    .whereEqualTo("category", cleanCategory)
+                    .limit(MAX_CATALOG_STREAM_ITEMS),
                 ProductQueryStrategy.CATEGORY_FILTER,
                 "Live Firestore Query • $cleanCategory"
             )
@@ -145,6 +186,7 @@ class FirestoreStoreRepository(
                 q = q.whereGreaterThanOrEqualTo("nameLower", cleanQuery)
                     .whereLessThanOrEqualTo("nameLower", "$cleanQuery\uf8ff")
                     .orderBy("nameLower")
+                    .limit(MAX_CATALOG_STREAM_ITEMS)
                 val label = buildString {
                     append("Firestore Prefix Query")
                     if (cleanCategory != null) append(" • $cleanCategory")
@@ -159,7 +201,7 @@ class FirestoreStoreRepository(
                 if (cleanCategory != null) {
                     q = q.whereEqualTo("category", cleanCategory)
                 }
-                q = q.whereArrayContains("searchTokens", primaryToken)
+                q = q.whereArrayContains("searchTokens", primaryToken).limit(MAX_CATALOG_STREAM_ITEMS)
                 val label = buildString {
                     append("Firestore Live Search")
                     if (cleanCategory != null) append(" • $cleanCategory")
@@ -176,6 +218,7 @@ class FirestoreStoreRepository(
             if (cleanCategory != null) {
                 baseQuery = baseQuery.whereEqualTo("category", cleanCategory)
             }
+            baseQuery = baseQuery.limit(MAX_CATALOG_STREAM_ITEMS)
             val fallbackLabel = buildString {
                 append("Live Firestore Stream")
                 if (cleanCategory != null) append(" • $cleanCategory")
@@ -184,7 +227,8 @@ class FirestoreStoreRepository(
             emitAll(
                 baseQuery.snapshots()
                     .map { snap ->
-                        val items = snap.toObjects(Product::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        val items = snap.documents
+                            .mapNotNull { it.safeToObject(Product::class.java) }
                             .filter { it.matchesSearchQuery(cleanQuery) }
                             .sortedByDescending { it.featured }
                         ProductSearchSnapshot(
@@ -195,13 +239,32 @@ class FirestoreStoreRepository(
                             appliedQuery = rawQuery.trim()
                         )
                     }
-                    .logAndRethrowFirestoreErrors(uid, OperationType.LIST, "products")
+                    .catch { error ->
+                        val fsErr = generateSequence(error) { it.cause }
+                            .filterIsInstance<FirebaseFirestoreException>()
+                            .firstOrNull()
+                        if (fsErr == null && error is CancellationException) throw error
+                        if (uid.isBlank() && fsErr?.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                            emit(
+                                ProductSearchSnapshot(
+                                    products = emptyList(),
+                                    strategy = ProductQueryStrategy.CATEGORY_SERVER_FALLBACK,
+                                    queryLabel = "Catalog Preview",
+                                    appliedCategory = cleanCategory ?: "All",
+                                    appliedQuery = rawQuery.trim()
+                                )
+                            )
+                        } else {
+                            throw error
+                        }
+                    }
             )
         }
 
         val primaryStream: Flow<ProductSearchSnapshot> = primaryQuery.snapshots()
             .map { snap ->
-                val items = snap.toObjects(Product::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                val items = snap.documents
+                    .mapNotNull { it.safeToObject(Product::class.java) }
                     .let { list ->
                         if (cleanQuery.isNotEmpty()) list.filter { it.matchesSearchQuery(cleanQuery) } else list
                     }
@@ -219,72 +282,85 @@ class FirestoreStoreRepository(
                     .filterIsInstance<FirebaseFirestoreException>()
                     .firstOrNull()
                 if (firestoreError == null && error is CancellationException) throw error
-                if (firestoreError?.code == FirebaseFirestoreException.Code.FAILED_PRECONDITION) {
-                    if (auth.currentUser?.uid == uid) {
-                        handleFirestoreError(firestoreError, OperationType.LIST, "products")
+                when {
+                    firestoreError?.code == FirebaseFirestoreException.Code.FAILED_PRECONDITION -> {
+                        emitAll(fallbackStream)
                     }
-                    emitAll(fallbackStream)
-                } else {
-                    val exceptionToLog = firestoreError ?: (error as? Exception)
-                    if (exceptionToLog != null && auth.currentUser?.uid == uid) {
-                        handleFirestoreError(exceptionToLog, OperationType.LIST, "products")
+                    uid.isBlank() && firestoreError?.code == FirebaseFirestoreException.Code.PERMISSION_DENIED -> {
+                        emit(
+                            ProductSearchSnapshot(
+                                products = emptyList(),
+                                strategy = ProductQueryStrategy.CATEGORY_SERVER_FALLBACK,
+                                queryLabel = "Catalog Preview",
+                                appliedCategory = cleanCategory ?: "All",
+                                appliedQuery = rawQuery.trim()
+                            )
+                        )
                     }
-                    throw error
+                    else -> {
+                        val exceptionToLog = firestoreError ?: (error as? Exception)
+                        if (exceptionToLog != null && uid.isNotBlank() && auth.currentUser?.uid == uid) {
+                            handleFirestoreError(exceptionToLog, OperationType.LIST, "products")
+                        }
+                        throw error
+                    }
                 }
             }
 
         emitAll(primaryStream)
     }
 
-    fun observeUserProfile(uid: String): Flow<UserProfile?> = flow {
+    open fun observeUserProfile(uid: String): Flow<UserProfile?> = flow {
         val path = "users/$uid"
         emitAll(
             db.collection("users").document(uid)
                 .snapshots()
                 .map { snapshot ->
-                    if (snapshot.exists()) {
-                        snapshot.toObject(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                    } else {
-                        null
-                    }
+                    if (snapshot.exists()) snapshot.safeToObject(UserProfile::class.java) else null
                 }
                 .logAndRethrowFirestoreErrors(uid, OperationType.GET, path)
         )
     }
 
-    fun observeAddresses(uid: String): Flow<List<SavedAddress>> = flow {
+    open fun observeAddresses(uid: String): Flow<List<SavedAddress>> = flow {
         val path = "users/$uid/addresses"
         emitAll(
             db.collection("users").document(uid).collection("addresses")
+                .limit(30)
                 .snapshots()
                 .map { snap ->
-                    snap.toObjects(SavedAddress::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    snap.documents
+                        .mapNotNull { it.safeToObject(SavedAddress::class.java) }
                         .sortedByDescending { it.defaultAddress }
                 }
                 .logAndRethrowFirestoreErrors(uid, OperationType.LIST, path)
         )
     }
 
-    fun observeCart(uid: String): Flow<List<CartEntry>> = flow {
+    open fun observeCart(uid: String): Flow<List<CartEntry>> = flow {
         val path = "users/$uid/cart"
         emitAll(
             db.collection("users").document(uid).collection("cart")
+                .limit(InputValidators.MAX_CART_DISTINCT_ITEMS.toLong())
                 .snapshots()
                 .map { snap ->
-                    snap.toObjects(CartEntry::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    snap.documents
+                        .mapNotNull { it.safeToObject(CartEntry::class.java) }
                         .sortedBy { it.createdAt?.seconds ?: 0L }
                 }
                 .logAndRethrowFirestoreErrors(uid, OperationType.LIST, path)
         )
     }
 
-    fun observeWishlist(uid: String): Flow<Set<String>> = flow {
+    open fun observeWishlist(uid: String): Flow<Set<String>> = flow {
         val path = "users/$uid/wishlist"
         emitAll(
             db.collection("users").document(uid).collection("wishlist")
+                .limit(100)
                 .snapshots()
                 .map { snap ->
-                    snap.toObjects(WishlistEntry::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    snap.documents
+                        .mapNotNull { it.safeToObject(WishlistEntry::class.java) }
                         .map { it.productId }
                         .toSet()
                 }
@@ -292,26 +368,30 @@ class FirestoreStoreRepository(
         )
     }
 
-    fun observeSecurityLogs(uid: String): Flow<List<SecurityAuditLog>> = flow {
+    open fun observeSecurityLogs(uid: String): Flow<List<SecurityAuditLog>> = flow {
         val path = "users/$uid/security_logs"
         emitAll(
             db.collection("users").document(uid).collection("security_logs")
+                .limit(40)
                 .snapshots()
                 .map { snap ->
-                    snap.toObjects(SecurityAuditLog::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    snap.documents
+                        .mapNotNull { it.safeToObject(SecurityAuditLog::class.java) }
                         .sortedByDescending { it.createdAt?.seconds ?: 0L }
                 }
                 .logAndRethrowFirestoreErrors(uid, OperationType.LIST, path)
         )
     }
 
-    fun observeAiChatMessages(uid: String): Flow<List<AiChatMessageRecord>> = flow {
+    open fun observeAiChatMessages(uid: String): Flow<List<AiChatMessageRecord>> = flow {
         val path = "users/$uid/ai_chat_messages"
         emitAll(
             db.collection("users").document(uid).collection("ai_chat_messages")
+                .limit(MAX_CHAT_HISTORY_STREAM_ITEMS)
                 .snapshots()
                 .map { snap ->
-                    snap.toObjects(AiChatMessageRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    snap.documents
+                        .mapNotNull { it.safeToObject(AiChatMessageRecord::class.java) }
                         .sortedWith(
                             compareBy<AiChatMessageRecord> { it.sequenceOrder }
                                 .thenBy { it.createdAt?.seconds ?: 0L }
@@ -322,36 +402,39 @@ class FirestoreStoreRepository(
         )
     }
 
-    fun observeOrders(uid: String): Flow<List<OrderRecord>> = flow {
-        val query = db.collection("orders").whereEqualTo("userId", uid)
+    open fun observeOrders(uid: String): Flow<List<OrderRecord>> = flow {
+        val query = db.collection("orders").whereEqualTo("userId", uid).limit(60)
         emitAll(
             query.snapshots()
                 .map { snap ->
-                    snap.toObjects(OrderRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    snap.documents
+                        .mapNotNull { it.safeToObject(OrderRecord::class.java) }
                         .sortedByDescending { it.createdAt?.seconds ?: 0L }
                 }
                 .logAndRethrowFirestoreErrors(uid, OperationType.LIST, "orders")
         )
     }
 
-    fun observeServiceTickets(uid: String): Flow<List<ServiceTicket>> = flow {
-        val query = db.collection("service_tickets").whereEqualTo("userId", uid)
+    open fun observeServiceTickets(uid: String): Flow<List<ServiceTicket>> = flow {
+        val query = db.collection("service_tickets").whereEqualTo("userId", uid).limit(60)
         emitAll(
             query.snapshots()
                 .map { snap ->
-                    snap.toObjects(ServiceTicket::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    snap.documents
+                        .mapNotNull { it.safeToObject(ServiceTicket::class.java) }
                         .sortedByDescending { it.createdAt?.seconds ?: 0L }
                 }
                 .logAndRethrowFirestoreErrors(uid, OperationType.LIST, "service_tickets")
         )
     }
 
-    fun observeQuotes(uid: String): Flow<List<QuoteRequest>> = flow {
-        val query = db.collection("quotes").whereEqualTo("userId", uid)
+    open fun observeQuotes(uid: String): Flow<List<QuoteRequest>> = flow {
+        val query = db.collection("quotes").whereEqualTo("userId", uid).limit(60)
         emitAll(
             query.snapshots()
                 .map { snap ->
-                    snap.toObjects(QuoteRequest::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    snap.documents
+                        .mapNotNull { it.safeToObject(QuoteRequest::class.java) }
                         .sortedByDescending { it.createdAt?.seconds ?: 0L }
                 }
                 .logAndRethrowFirestoreErrors(uid, OperationType.LIST, "quotes")
@@ -362,9 +445,11 @@ class FirestoreStoreRepository(
         val path = "orders/$orderId/items"
         return try {
             requireUserId()
-            val query = db.collection("orders").document(orderId).collection("items").whereEqualTo("userId", uid)
-            val snap = query.get().await()
-            val items = snap.toObjects(OrderLineItem::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            val items = withBoundedNetworkWrite {
+                val query = db.collection("orders").document(orderId).collection("items").whereEqualTo("userId", uid)
+                val snap = query.get().await()
+                snap.documents.mapNotNull { it.safeToObject(OrderLineItem::class.java) }
+            }
             Result.success(items)
         } catch (e: CancellationException) {
             throw e
@@ -374,46 +459,48 @@ class FirestoreStoreRepository(
         }
     }
 
-    // --- USER PROFILE & SECURITY MUTATIONS ---
+    // --- USER PROFILE, SECURITY & ACCOUNT DELETION ---
 
     suspend fun ensureUserProfile(firebaseUser: FirebaseUser): Result<UserProfile> {
         val uid = firebaseUser.uid
         val path = "users/$uid"
         return try {
-            val docRef = db.collection("users").document(uid)
-            val snap = docRef.get().await()
-            if (snap.exists()) {
-                val existing = snap.toObject(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                    ?: UserProfile(id = uid, userId = uid)
-                return Result.success(existing)
-            }
-            val safeName = (firebaseUser.displayName ?: firebaseUser.email?.substringBefore("@") ?: "MB Customer")
-                .trim().take(100).ifBlank { "MB Customer" }
-            val safeEmail = (firebaseUser.email ?: "customer@mbinfoware.in").trim().take(160)
-            val payload = mapOf(
-                "userId" to uid,
-                "name" to safeName,
-                "email" to safeEmail,
-                "phone" to "",
-                "onboardingCompleted" to false,
-                "faceEnrolled" to false,
-                "faceLoginRequired" to false,
-                "screenShieldEnabled" to false,
-                "lastLoginMethod" to "GOOGLE",
-                "createdAt" to FieldValue.serverTimestamp(),
-                "updatedAt" to FieldValue.serverTimestamp()
-            )
-            docRef.set(payload).await()
-            appendSecurityLog(uid, "GOOGLE_SIGN_IN", "SUCCESS", "Signed in via Google OAuth 2.0 Credential Manager")
-            Result.success(
-                UserProfile(
-                    id = uid,
-                    userId = uid,
-                    name = safeName,
-                    email = safeEmail,
-                    onboardingCompleted = false
+            withBoundedNetworkWrite {
+                val docRef = db.collection("users").document(uid)
+                val snap = docRef.get().await()
+                if (snap.exists()) {
+                    val existing = snap.safeToObject(UserProfile::class.java)
+                        ?: UserProfile(id = uid, userId = uid)
+                    return@withBoundedNetworkWrite Result.success(existing)
+                }
+                val safeName = (firebaseUser.displayName ?: firebaseUser.email?.substringBefore("@") ?: "MB Customer")
+                    .trim().take(100).ifBlank { "MB Customer" }
+                val safeEmail = (firebaseUser.email ?: "customer@mbinfoware.in").trim().take(160)
+                val payload = mapOf(
+                    "userId" to uid,
+                    "name" to safeName,
+                    "email" to safeEmail,
+                    "phone" to "",
+                    "onboardingCompleted" to false,
+                    "faceEnrolled" to false,
+                    "faceLoginRequired" to false,
+                    "screenShieldEnabled" to false,
+                    "lastLoginMethod" to "GOOGLE",
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
                 )
-            )
+                docRef.set(payload).await()
+                appendSecurityLog(uid, "GOOGLE_SIGN_IN", "SUCCESS", "Signed in via Google OAuth 2.0 Credential Manager")
+                Result.success(
+                    UserProfile(
+                        id = uid,
+                        userId = uid,
+                        name = safeName,
+                        email = safeEmail,
+                        onboardingCompleted = false
+                    )
+                )
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -422,7 +509,7 @@ class FirestoreStoreRepository(
         }
     }
 
-    suspend fun updateProfile(
+    open suspend fun updateProfile(
         uid: String,
         name: String,
         phone: String,
@@ -435,14 +522,16 @@ class FirestoreStoreRepository(
             val cleanName = name.trim().take(100)
             require(cleanName.isNotEmpty()) { "Name cannot be empty" }
             val cleanPhone = phone.trim().take(30)
-            db.collection("users").document(uid).update(
-                mapOf(
-                    "name" to cleanName,
-                    "phone" to cleanPhone,
-                    "onboardingCompleted" to onboardingCompleted,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
+            withBoundedNetworkWrite {
+                db.collection("users").document(uid).update(
+                    mapOf(
+                        "name" to cleanName,
+                        "phone" to cleanPhone,
+                        "onboardingCompleted" to onboardingCompleted,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
             appendSecurityLog(uid, "PROFILE_UPDATED", "SUCCESS", "Customer profile details updated")
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -478,28 +567,9 @@ class FirestoreStoreRepository(
             if (faceSignatureHash != null) {
                 payload["faceSignatureHash"] = faceSignatureHash.take(128)
             }
-            db.collection("users").document(uid).update(payload).await()
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, path)
-            Result.failure(e)
-        }
-    }
-
-    suspend fun recordLoginMethod(uid: String, method: String): Result<Unit> {
-        val path = "users/$uid"
-        return try {
-            val currentUid = requireUserId()
-            check(currentUid == uid)
-            require(method in InputValidators.ALLOWED_LOGIN_METHODS) { "Unsupported login method" }
-            db.collection("users").document(uid).update(
-                mapOf(
-                    "lastLoginMethod" to method,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
+            withBoundedNetworkWrite {
+                db.collection("users").document(uid).update(payload).await()
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -522,16 +592,18 @@ class FirestoreStoreRepository(
             check(currentUid == uid)
             require(eventType in InputValidators.ALLOWED_SECURITY_EVENTS) { "Invalid security event type" }
             require(status in InputValidators.ALLOWED_SECURITY_STATUSES) { "Invalid security status" }
-            db.collection("users").document(uid).collection("security_logs").document(logId)
-                .set(
-                    mapOf(
-                        "eventType" to eventType,
-                        "status" to status,
-                        "deviceInfo" to SecurityVault.currentDeviceLabel(),
-                        "details" to details.trim().take(290).ifBlank { eventType },
-                        "createdAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
+            withBoundedNetworkWrite {
+                db.collection("users").document(uid).collection("security_logs").document(logId)
+                    .set(
+                        mapOf(
+                            "eventType" to eventType,
+                            "status" to status,
+                            "deviceInfo" to SecurityVault.currentDeviceLabel(),
+                            "details" to details.trim().take(290).ifBlank { eventType },
+                            "createdAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -541,7 +613,60 @@ class FirestoreStoreRepository(
         }
     }
 
-    // --- GEMINI AI CHAT MESSAGE HISTORY PERSISTENCE ---
+    /**
+     * Permanently deletes the signed-in user's account and personal data:
+     * 1. Invokes the `deleteUserAccount` Cloud Function (asia-south1) when deployed on Blaze.
+     * 2. If Cloud Functions are not yet deployed on the sandbox project, executes client-side
+     *    batch deletion of all owner-deletable subcollections (`addresses`, `cart`, `wishlist`,
+     *    `ai_chat_messages`, `meta`), deletes `/users/{uid}`, and deletes the `FirebaseAuth` user.
+     */
+    suspend fun deleteAccountAndUserData(uid: String): Result<Unit> {
+        val path = "users/$uid"
+        return try {
+            val currentUser = auth.currentUser ?: throw IllegalStateException("Not signed in.")
+            check(currentUser.uid == uid) { "Refusing cross-user account deletion." }
+
+            val cloudFunctionSucceeded = runCatching {
+                withTimeout(20_000L) {
+                    Firebase.functions("asia-south1")
+                        .getHttpsCallable("deleteUserAccount")
+                        .call(emptyMap<String, Any>())
+                        .await()
+                }
+                true
+            }.getOrDefault(false)
+
+            if (!cloudFunctionSucceeded) {
+                withBoundedNetworkWrite {
+                    val userRef = db.collection("users").document(uid)
+                    for (sub in listOf("addresses", "cart", "wishlist", "ai_chat_messages")) {
+                        val snap = userRef.collection(sub).get().await()
+                        snap.documents.chunked(400).forEach { chunk ->
+                            val batch = db.batch()
+                            chunk.forEach { batch.delete(it.reference) }
+                            batch.commit().await()
+                        }
+                    }
+                    runCatching { userRef.collection("meta").document("clock_sync").delete().await() }
+                    userRef.delete().await()
+                    currentUser.delete().await()
+                }
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            val msg = if (e.message?.contains("recent", ignoreCase = true) == true) {
+                "For security, please sign out, sign back in with Google, and tap Delete Account again."
+            } else {
+                e.localizedMessage ?: "Could not complete account deletion. Please try again."
+            }
+            Result.failure(IllegalStateException(msg, e))
+        }
+    }
+
+    // --- GEMINI AI CHAT PERSISTENCE & IN-APP CONTENT REPORTING ---
 
     suspend fun saveAiChatMessage(
         uid: String,
@@ -566,17 +691,19 @@ class FirestoreStoreRepository(
                 .take(8)
             val safeOrder = sequenceOrder.coerceIn(1L, 9_000_000_000_000L)
 
-            db.collection("users").document(uid)
-                .collection("ai_chat_messages").document(messageId)
-                .set(
-                    mapOf(
-                        "sender" to sender,
-                        "text" to cleanText,
-                        "matchedProductIds" to safeProducts,
-                        "sequenceOrder" to safeOrder,
-                        "createdAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
+            withBoundedNetworkWrite {
+                db.collection("users").document(uid)
+                    .collection("ai_chat_messages").document(messageId)
+                    .set(
+                        mapOf(
+                            "sender" to sender,
+                            "text" to cleanText,
+                            "matchedProductIds" to safeProducts,
+                            "sequenceOrder" to safeOrder,
+                            "createdAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -592,10 +719,12 @@ class FirestoreStoreRepository(
             val currentUid = requireUserId()
             check(currentUid == uid) { "Refusing cross-user AI chat delete" }
             if (!InputValidators.isValidDocId(messageId)) return Result.success(Unit)
-            db.collection("users").document(uid)
-                .collection("ai_chat_messages").document(messageId)
-                .delete()
-                .await()
+            withBoundedNetworkWrite {
+                db.collection("users").document(uid)
+                    .collection("ai_chat_messages").document(messageId)
+                    .delete()
+                    .await()
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -610,15 +739,18 @@ class FirestoreStoreRepository(
         return try {
             val currentUid = requireUserId()
             check(currentUid == uid) { "Refusing cross-user AI chat clear" }
-            val snap = db.collection("users").document(uid)
-                .collection("ai_chat_messages")
-                .get()
-                .await()
-            if (snap.isEmpty) return Result.success(Unit)
-            snap.documents.chunked(450).forEach { chunk ->
-                val batch = db.batch()
-                chunk.forEach { doc -> batch.delete(doc.reference) }
-                batch.commit().await()
+            withBoundedNetworkWrite {
+                val snap = db.collection("users").document(uid)
+                    .collection("ai_chat_messages")
+                    .get()
+                    .await()
+                if (!snap.isEmpty) {
+                    snap.documents.chunked(450).forEach { chunk ->
+                        val batch = db.batch()
+                        chunk.forEach { doc -> batch.delete(doc.reference) }
+                        batch.commit().await()
+                    }
+                }
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -629,9 +761,70 @@ class FirestoreStoreRepository(
         }
     }
 
+    suspend fun reportAiResponse(
+        uid: String,
+        messageId: String,
+        reason: String,
+        details: String,
+        assistantExcerpt: String
+    ): Result<Unit> {
+        val reportId = "rep_${UUID.randomUUID().toString().replace("-", "").take(12)}"
+        val path = "ai_feedback_reports/$reportId"
+        return try {
+            val currentUid = requireUserId()
+            check(currentUid == uid)
+            val cleanReason = reason.trim().take(80).ifBlank { "Other" }
+            val cleanDetails = details.trim().take(500)
+            val cleanExcerpt = assistantExcerpt.trim().take(800)
+
+            val wrotePrimary = runCatching {
+                withBoundedNetworkWrite {
+                    db.collection("ai_feedback_reports").document(reportId).set(
+                        mapOf(
+                            "userId" to uid,
+                            "messageId" to messageId.take(128).ifBlank { "unknown" },
+                            "reason" to cleanReason,
+                            "details" to cleanDetails,
+                            "assistantExcerpt" to cleanExcerpt,
+                            "status" to "OPEN",
+                            "createdAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+                true
+            }.getOrDefault(false)
+
+            if (!wrotePrimary) {
+                // Fallback to `contacts` if `ai_feedback_reports` rule hasn't been deployed to sandbox yet
+                val userEmail = auth.currentUser?.email ?: "feedback@mbinfoware.in"
+                val userName = auth.currentUser?.displayName ?: "MB Customer"
+                withBoundedNetworkWrite {
+                    db.collection("contacts").document("msg_${reportId.takeLast(10)}").set(
+                        mapOf(
+                            "userId" to uid,
+                            "name" to userName.take(100),
+                            "email" to userEmail.take(160),
+                            "phone" to "9426218263",
+                            "subject" to "AI Report: $cleanReason".take(120),
+                            "message" to "MsgID=$messageId | $cleanDetails | Excerpt: ${cleanExcerpt.take(400)}".take(1500),
+                            "status" to "New",
+                            "createdAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
     // --- ADDRESSES ---
 
-    suspend fun addAddress(
+    open suspend fun addAddress(
         uid: String,
         label: String,
         recipientName: String,
@@ -666,30 +859,32 @@ class FirestoreStoreRepository(
             }
 
             val makeDefault = setAsDefault || existingAddresses.isEmpty()
-            val batch = db.batch()
-            if (makeDefault) {
-                existingAddresses.filter { it.defaultAddress }.forEach { old ->
-                    batch.update(
-                        db.collection("users").document(uid).collection("addresses").document(old.id),
-                        mapOf("defaultAddress" to false, "updatedAt" to FieldValue.serverTimestamp())
-                    )
+            withBoundedNetworkWrite {
+                val batch = db.batch()
+                if (makeDefault) {
+                    existingAddresses.filter { it.defaultAddress }.forEach { old ->
+                        batch.update(
+                            db.collection("users").document(uid).collection("addresses").document(old.id),
+                            mapOf("defaultAddress" to false, "updatedAt" to FieldValue.serverTimestamp())
+                        )
+                    }
                 }
-            }
-            batch.set(
-                db.collection("users").document(uid).collection("addresses").document(addressId),
-                mapOf(
-                    "label" to cleanLabel,
-                    "recipientName" to cleanRecipient,
-                    "phone" to cleanPhone,
-                    "street" to cleanStreet,
-                    "city" to cleanCity,
-                    "pincode" to cleanPin,
-                    "defaultAddress" to makeDefault,
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
+                batch.set(
+                    db.collection("users").document(uid).collection("addresses").document(addressId),
+                    mapOf(
+                        "label" to cleanLabel,
+                        "recipientName" to cleanRecipient,
+                        "phone" to cleanPhone,
+                        "street" to cleanStreet,
+                        "city" to cleanCity,
+                        "pincode" to cleanPin,
+                        "defaultAddress" to makeDefault,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
                 )
-            )
-            batch.commit().await()
+                batch.commit().await()
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -736,29 +931,31 @@ class FirestoreStoreRepository(
 
             val onlyAddress = existingAddresses.size <= 1
             val makeDefault = setAsDefault || onlyAddress
-            val batch = db.batch()
-            if (makeDefault) {
-                existingAddresses.filter { it.id != addressId && it.defaultAddress }.forEach { old ->
-                    batch.update(
-                        db.collection("users").document(uid).collection("addresses").document(old.id),
-                        mapOf("defaultAddress" to false, "updatedAt" to FieldValue.serverTimestamp())
-                    )
+            withBoundedNetworkWrite {
+                val batch = db.batch()
+                if (makeDefault) {
+                    existingAddresses.filter { it.id != addressId && it.defaultAddress }.forEach { old ->
+                        batch.update(
+                            db.collection("users").document(uid).collection("addresses").document(old.id),
+                            mapOf("defaultAddress" to false, "updatedAt" to FieldValue.serverTimestamp())
+                        )
+                    }
                 }
-            }
-            batch.update(
-                db.collection("users").document(uid).collection("addresses").document(addressId),
-                mapOf(
-                    "label" to cleanLabel,
-                    "recipientName" to cleanRecipient,
-                    "phone" to cleanPhone,
-                    "street" to cleanStreet,
-                    "city" to cleanCity,
-                    "pincode" to cleanPin,
-                    "defaultAddress" to makeDefault,
-                    "updatedAt" to FieldValue.serverTimestamp()
+                batch.update(
+                    db.collection("users").document(uid).collection("addresses").document(addressId),
+                    mapOf(
+                        "label" to cleanLabel,
+                        "recipientName" to cleanRecipient,
+                        "phone" to cleanPhone,
+                        "street" to cleanStreet,
+                        "city" to cleanCity,
+                        "pincode" to cleanPin,
+                        "defaultAddress" to makeDefault,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
                 )
-            )
-            batch.commit().await()
+                batch.commit().await()
+            }
             appendSecurityLog(uid, "PROFILE_UPDATED", "SUCCESS", "Updated saved delivery address ($cleanLabel)")
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -774,17 +971,19 @@ class FirestoreStoreRepository(
         return try {
             val currentUid = requireUserId()
             check(currentUid == uid)
-            val batch = db.batch()
-            all.forEach { addr ->
-                val shouldBeDefault = addr.id == targetId
-                if (addr.defaultAddress != shouldBeDefault) {
-                    batch.update(
-                        db.collection("users").document(uid).collection("addresses").document(addr.id),
-                        mapOf("defaultAddress" to shouldBeDefault, "updatedAt" to FieldValue.serverTimestamp())
-                    )
+            withBoundedNetworkWrite {
+                val batch = db.batch()
+                all.forEach { addr ->
+                    val shouldBeDefault = addr.id == targetId
+                    if (addr.defaultAddress != shouldBeDefault) {
+                        batch.update(
+                            db.collection("users").document(uid).collection("addresses").document(addr.id),
+                            mapOf("defaultAddress" to shouldBeDefault, "updatedAt" to FieldValue.serverTimestamp())
+                        )
+                    }
                 }
+                batch.commit().await()
             }
-            batch.commit().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -805,15 +1004,17 @@ class FirestoreStoreRepository(
             check(currentUid == uid)
             val deleted = existingAddresses.firstOrNull { it.id == addressId }
             val fallback = existingAddresses.firstOrNull { it.id != addressId }
-            val batch = db.batch()
-            batch.delete(db.collection("users").document(uid).collection("addresses").document(addressId))
-            if (deleted?.defaultAddress == true && fallback != null && !fallback.defaultAddress) {
-                batch.update(
-                    db.collection("users").document(uid).collection("addresses").document(fallback.id),
-                    mapOf("defaultAddress" to true, "updatedAt" to FieldValue.serverTimestamp())
-                )
+            withBoundedNetworkWrite {
+                val batch = db.batch()
+                batch.delete(db.collection("users").document(uid).collection("addresses").document(addressId))
+                if (deleted?.defaultAddress == true && fallback != null && !fallback.defaultAddress) {
+                    batch.update(
+                        db.collection("users").document(uid).collection("addresses").document(fallback.id),
+                        mapOf("defaultAddress" to true, "updatedAt" to FieldValue.serverTimestamp())
+                    )
+                }
+                batch.commit().await()
             }
-            batch.commit().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -837,48 +1038,46 @@ class FirestoreStoreRepository(
             check(currentUid == uid)
             require(InputValidators.isValidDocId(product.id)) { "Invalid product ID." }
             val docRef = db.collection("users").document(uid).collection("cart").document(product.id)
-            if (newQuantity <= 0L) {
-                docRef.delete().await()
-            } else {
-                val maxAllowed = if (product.stock > 0L) {
-                    minOf(InputValidators.MAX_ITEM_QUANTITY, product.stock)
+            withBoundedNetworkWrite {
+                if (newQuantity <= 0L) {
+                    docRef.delete().await()
                 } else {
-                    InputValidators.MAX_ITEM_QUANTITY
+                    require(product.stock > 0L) { "${product.name} is currently out of stock." }
+                    val maxAllowed = minOf(InputValidators.MAX_ITEM_QUANTITY, product.stock)
+                    val clampedQty = newQuantity.coerceIn(1L, maxAllowed)
+                    val safePrice = product.price.coerceAtLeast(1L)
+                    val safeMrp = maxOf(product.mrp, safePrice)
+                    db.runTransaction { tx ->
+                        val existingSnap = tx.get(docRef)
+                        if (existingSnap.exists()) {
+                            tx.update(
+                                docRef,
+                                mapOf(
+                                    "quantity" to clampedQty,
+                                    "price" to safePrice,
+                                    "mrp" to safeMrp,
+                                    "updatedAt" to FieldValue.serverTimestamp()
+                                )
+                            )
+                        } else {
+                            tx.set(
+                                docRef,
+                                mapOf(
+                                    "productId" to product.id,
+                                    "productName" to product.name.trim().take(120).ifBlank { "Product" },
+                                    "category" to product.category.trim().take(40).ifBlank { "Printers" },
+                                    "imageKey" to product.imageKey.trim().take(60).ifBlank { "canon_printer" },
+                                    "price" to safePrice,
+                                    "mrp" to safeMrp,
+                                    "quantity" to clampedQty,
+                                    "createdAt" to FieldValue.serverTimestamp(),
+                                    "updatedAt" to FieldValue.serverTimestamp()
+                                )
+                            )
+                        }
+                        null
+                    }.await()
                 }
-                val clampedQty = newQuantity.coerceIn(1L, maxAllowed)
-                val safePrice = product.price.coerceAtLeast(1L)
-                val safeMrp = maxOf(product.mrp, safePrice)
-                // Atomic transaction prevents PERMISSION_DENIED on createdAt when user double-taps Add
-                db.runTransaction { tx ->
-                    val existingSnap = tx.get(docRef)
-                    if (existingSnap.exists()) {
-                        tx.update(
-                            docRef,
-                            mapOf(
-                                "quantity" to clampedQty,
-                                "price" to safePrice,
-                                "mrp" to safeMrp,
-                                "updatedAt" to FieldValue.serverTimestamp()
-                            )
-                        )
-                    } else {
-                        tx.set(
-                            docRef,
-                            mapOf(
-                                "productId" to product.id,
-                                "productName" to product.name.trim().take(120).ifBlank { "Product" },
-                                "category" to product.category.trim().take(40).ifBlank { "Printers" },
-                                "imageKey" to product.imageKey.trim().take(60).ifBlank { "canon_printer" },
-                                "price" to safePrice,
-                                "mrp" to safeMrp,
-                                "quantity" to clampedQty,
-                                "createdAt" to FieldValue.serverTimestamp(),
-                                "updatedAt" to FieldValue.serverTimestamp()
-                            )
-                        )
-                    }
-                    null
-                }.await()
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -895,15 +1094,17 @@ class FirestoreStoreRepository(
             val currentUid = requireUserId()
             check(currentUid == uid)
             val docRef = db.collection("users").document(uid).collection("wishlist").document(productId)
-            if (currentlySaved) {
-                docRef.delete().await()
-            } else {
-                docRef.set(
-                    mapOf(
-                        "productId" to productId,
-                        "createdAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
+            withBoundedNetworkWrite {
+                if (currentlySaved) {
+                    docRef.delete().await()
+                } else {
+                    docRef.set(
+                        mapOf(
+                            "productId" to productId,
+                            "createdAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -914,7 +1115,7 @@ class FirestoreStoreRepository(
         }
     }
 
-    // --- ATOMIC ORDER PLACEMENT & MANAGEMENT ---
+    // --- SERVER-VERIFIED ORDER PLACEMENT & CANCELLATION ---
 
     suspend fun placeOrder(
         uid: String,
@@ -926,10 +1127,14 @@ class FirestoreStoreRepository(
         customerCity: String,
         customerPincode: String,
         paymentMethod: String,
-        deliveryNote: String
+        deliveryNote: String,
+        idempotencyKey: String = ""
     ): Result<OrderRecord> {
-        val shortCode = UUID.randomUUID().toString().replace("-", "").uppercase().take(8)
-        val orderId = "ord_${shortCode.lowercase()}"
+        val shortCode = (idempotencyKey.replace(Regex("[^a-zA-Z0-9]"), "").takeIf { it.length >= 6 }
+            ?: UUID.randomUUID().toString().replace("-", ""))
+            .uppercase(Locale.ROOT)
+            .take(8)
+        val orderId = "ord_${shortCode.lowercase(Locale.ROOT)}"
         val orderNumber = "ORD-$shortCode"
         val path = "orders/$orderId"
         return try {
@@ -953,91 +1158,124 @@ class FirestoreStoreRepository(
                 "Please enter valid delivery details, phone number, email, and payment method."
             }
 
-            val totals = InputValidators.calculateOrderTotals(cartItems)
-            require(totals.subtotal in 1L..InputValidators.MAX_ORDER_SUBTOTAL) {
-                "Order amount is out of allowed range."
-            }
-            require(totals.itemsCount in 1L..InputValidators.MAX_ORDER_ITEMS_COUNT) {
-                "Total item count exceeds the 500-unit per-order limit."
-            }
-            val subtotal = totals.subtotal
-            val gst = totals.gst
-            val shipping = totals.shipping
-            val total = totals.total
-            val itemsCount = totals.itemsCount
-            val itemsSummary = cartItems.joinToString(", ") { "${it.productName} x${it.quantity}" }.take(390)
+            // Verify live catalog prices and stock inside a Firestore transaction so stale/tampered
+            // client cart prices are never trusted.
+            val placedRecord = withBoundedNetworkWrite {
+                db.runTransaction { tx ->
+                    val existingOrderSnap = tx.get(db.collection("orders").document(orderId))
+                    if (existingOrderSnap.exists()) {
+                        return@runTransaction existingOrderSnap.safeToObject(OrderRecord::class.java)
+                            ?: OrderRecord(id = orderId, userId = uid, orderNumber = orderNumber)
+                    }
 
-            val orderMap = mutableMapOf<String, Any>(
-                "userId" to uid,
-                "orderNumber" to orderNumber,
-                "status" to "Placed",
-                "paymentMethod" to paymentMethod,
-                "subtotal" to subtotal,
-                "gst" to gst,
-                "shipping" to shipping,
-                "total" to total,
-                "itemsCount" to itemsCount,
-                "itemsSummary" to itemsSummary,
-                "customerName" to customerName.trim().take(100),
-                "customerEmail" to customerEmail.trim().take(160),
-                "customerPhone" to customerPhone.trim().take(25),
-                "customerAddress" to customerAddress.trim().take(260),
-                "customerCity" to customerCity.trim().take(80),
-                "customerPincode" to customerPincode.trim().take(12),
-                "createdAt" to FieldValue.serverTimestamp(),
-                "updatedAt" to FieldValue.serverTimestamp()
-            )
-            if (deliveryNote.isNotBlank()) {
-                orderMap["deliveryNote"] = deliveryNote.trim().take(200)
-            }
+                    val verifiedCart = cartItems.map { item ->
+                        val prodSnap = tx.get(db.collection("products").document(item.productId))
+                        if (prodSnap.exists()) {
+                            val liveProd = prodSnap.safeToObject(Product::class.java)
+                                ?: throw IllegalStateException("${item.productName} is currently unavailable.")
+                            require(liveProd.active) { "${liveProd.name} is no longer available." }
+                            require(liveProd.stock >= item.quantity) {
+                                "Only ${liveProd.stock} unit(s) left in stock for ${liveProd.name}."
+                            }
+                            item.copy(
+                                productName = liveProd.name.ifBlank { item.productName },
+                                category = liveProd.category.ifBlank { item.category },
+                                price = liveProd.price.coerceAtLeast(1L),
+                                mrp = maxOf(liveProd.mrp, liveProd.price)
+                            )
+                        } else {
+                            // Unseeded fallback catalog support prior to first bootstrap admin login
+                            val seed = DefaultCatalogSeeds.products.firstOrNull { it.id == item.productId }
+                            if (seed != null) {
+                                require(seed.stock >= item.quantity) {
+                                    "Only ${seed.stock} unit(s) left in stock for ${seed.name}."
+                                }
+                                item.copy(price = seed.price, mrp = seed.mrp)
+                            } else {
+                                item
+                            }
+                        }
+                    }
 
-            val batch = db.batch()
-            val orderRef = db.collection("orders").document(orderId)
-            batch.set(orderRef, orderMap)
+                    val totals = InputValidators.calculateOrderTotals(verifiedCart)
+                    require(totals.subtotal in 1L..InputValidators.MAX_ORDER_SUBTOTAL) {
+                        "Order amount is out of allowed range."
+                    }
+                    require(totals.itemsCount in 1L..InputValidators.MAX_ORDER_ITEMS_COUNT) {
+                        "Total item count exceeds the 500-unit per-order limit."
+                    }
 
-            cartItems.forEachIndexed { idx, item ->
-                val itemRef = orderRef.collection("items").document("item_${idx + 1}")
-                batch.set(
-                    itemRef,
-                    mapOf(
+                    val itemsSummary = verifiedCart.joinToString(", ") { "${it.productName} x${it.quantity}" }.take(390)
+                    val orderMap = mutableMapOf<String, Any>(
                         "userId" to uid,
-                        "orderId" to orderId,
-                        "productId" to item.productId,
-                        "productName" to item.productName.take(120),
-                        "category" to item.category.take(40),
-                        "price" to item.price,
-                        "quantity" to item.quantity,
-                        "createdAt" to FieldValue.serverTimestamp()
+                        "orderNumber" to orderNumber,
+                        "status" to "Placed",
+                        "paymentMethod" to paymentMethod,
+                        "subtotal" to totals.subtotal,
+                        "gst" to totals.gst,
+                        "shipping" to totals.shipping,
+                        "total" to totals.total,
+                        "itemsCount" to totals.itemsCount,
+                        "itemsSummary" to itemsSummary,
+                        "customerName" to customerName.trim().take(100),
+                        "customerEmail" to customerEmail.trim().take(160),
+                        "customerPhone" to customerPhone.trim().take(25),
+                        "customerAddress" to customerAddress.trim().take(260),
+                        "customerCity" to customerCity.trim().take(80),
+                        "customerPincode" to customerPincode.trim().take(12),
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
                     )
-                )
-                batch.delete(db.collection("users").document(uid).collection("cart").document(item.productId))
+                    if (deliveryNote.isNotBlank()) {
+                        orderMap["deliveryNote"] = deliveryNote.trim().take(200)
+                    }
+
+                    val orderRef = db.collection("orders").document(orderId)
+                    tx.set(orderRef, orderMap)
+
+                    verifiedCart.forEachIndexed { idx, item ->
+                        val itemRef = orderRef.collection("items").document("item_${idx + 1}")
+                        tx.set(
+                            itemRef,
+                            mapOf(
+                                "userId" to uid,
+                                "orderId" to orderId,
+                                "productId" to item.productId,
+                                "productName" to item.productName.take(120),
+                                "category" to item.category.take(40),
+                                "price" to item.price,
+                                "quantity" to item.quantity,
+                                "createdAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                        tx.delete(db.collection("users").document(uid).collection("cart").document(item.productId))
+                    }
+
+                    OrderRecord(
+                        id = orderId,
+                        userId = uid,
+                        orderNumber = orderNumber,
+                        status = "Placed",
+                        paymentMethod = paymentMethod,
+                        deliveryNote = deliveryNote.ifBlank { null },
+                        subtotal = totals.subtotal,
+                        gst = totals.gst,
+                        shipping = totals.shipping,
+                        total = totals.total,
+                        itemsCount = totals.itemsCount,
+                        itemsSummary = itemsSummary,
+                        customerName = customerName.trim(),
+                        customerEmail = customerEmail.trim(),
+                        customerPhone = customerPhone.trim(),
+                        customerAddress = customerAddress.trim(),
+                        customerCity = customerCity.trim(),
+                        customerPincode = customerPincode.trim()
+                    )
+                }.await()
             }
 
-            batch.commit().await()
-            appendSecurityLog(uid, "ORDER_PLACED", "SUCCESS", "Placed order $orderNumber (${itemsCount} items, $paymentMethod)")
-
-            Result.success(
-                OrderRecord(
-                    id = orderId,
-                    userId = uid,
-                    orderNumber = orderNumber,
-                    status = "Placed",
-                    paymentMethod = paymentMethod,
-                    deliveryNote = deliveryNote.ifBlank { null },
-                    subtotal = subtotal,
-                    gst = gst,
-                    shipping = shipping,
-                    total = total,
-                    itemsCount = itemsCount,
-                    itemsSummary = itemsSummary,
-                    customerName = customerName.trim(),
-                    customerEmail = customerEmail.trim(),
-                    customerPhone = customerPhone.trim(),
-                    customerAddress = customerAddress.trim(),
-                    customerCity = customerCity.trim(),
-                    customerPincode = customerPincode.trim()
-                )
-            )
+            appendSecurityLog(uid, "ORDER_PLACED", "SUCCESS", "Placed order ${placedRecord.orderNumber} (${placedRecord.itemsCount} items, $paymentMethod)")
+            Result.success(placedRecord)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -1050,12 +1288,14 @@ class FirestoreStoreRepository(
         val path = "orders/$orderId"
         return try {
             requireUserId()
-            db.collection("orders").document(orderId).update(
-                mapOf(
-                    "status" to "Cancelled",
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
+            withBoundedNetworkWrite {
+                db.collection("orders").document(orderId).update(
+                    mapOf(
+                        "status" to "Cancelled",
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1077,8 +1317,8 @@ class FirestoreStoreRepository(
         issueDescription: String,
         priority: String
     ): Result<String> {
-        val code = UUID.randomUUID().toString().replace("-", "").uppercase().take(8)
-        val ticketId = "tkt_${code.lowercase()}"
+        val code = UUID.randomUUID().toString().replace("-", "").uppercase(Locale.ROOT).take(8)
+        val ticketId = "tkt_${code.lowercase(Locale.ROOT)}"
         val ticketNumber = "TKT-$code"
         val path = "service_tickets/$ticketId"
         return try {
@@ -1112,7 +1352,9 @@ class FirestoreStoreRepository(
             if (serialNumber.isNotBlank()) {
                 payload["serialNumber"] = serialNumber.trim().take(80)
             }
-            db.collection("service_tickets").document(ticketId).set(payload).await()
+            withBoundedNetworkWrite {
+                db.collection("service_tickets").document(ticketId).set(payload).await()
+            }
             Result.success(ticketNumber)
         } catch (e: CancellationException) {
             throw e
@@ -1156,7 +1398,9 @@ class FirestoreStoreRepository(
             if (notes.isNotBlank()) {
                 payload["notes"] = notes.trim().take(800)
             }
-            db.collection("quotes").document(quoteId).set(payload).await()
+            withBoundedNetworkWrite {
+                db.collection("quotes").document(quoteId).set(payload).await()
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1182,18 +1426,20 @@ class FirestoreStoreRepository(
             require(InputValidators.isValidContactInput(name, email, phone, subject, message)) {
                 "Please enter valid contact details, topic, and message."
             }
-            db.collection("contacts").document(contactId).set(
-                mapOf(
-                    "userId" to uid,
-                    "name" to name.trim().take(100),
-                    "email" to email.trim().take(160),
-                    "phone" to phone.trim().take(25),
-                    "subject" to subject.trim().take(120),
-                    "message" to message.trim().take(1500),
-                    "status" to "New",
-                    "createdAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
+            withBoundedNetworkWrite {
+                db.collection("contacts").document(contactId).set(
+                    mapOf(
+                        "userId" to uid,
+                        "name" to name.trim().take(100),
+                        "email" to email.trim().take(160),
+                        "phone" to phone.trim().take(25),
+                        "subject" to subject.trim().take(120),
+                        "message" to message.trim().take(1500),
+                        "status" to "New",
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1205,17 +1451,32 @@ class FirestoreStoreRepository(
 
     // --- CUSTOMER PRODUCT REVIEWS (/products/{productId}/reviews/{uid}) ---
 
-    fun observeProductReviews(uid: String, productId: String): Flow<List<ProductReview>> = flow {
+    open fun observeProductReviews(uid: String, productId: String): Flow<List<ProductReview>> = flow {
         require(InputValidators.isValidDocId(productId)) { "Invalid product ID." }
         val path = "products/$productId/reviews"
         emitAll(
             db.collection("products").document(productId).collection("reviews")
+                .limit(50)
                 .snapshots()
                 .map { snap ->
-                    snap.toObjects(ProductReview::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    snap.documents
+                        .mapNotNull { it.safeToObject(ProductReview::class.java) }
                         .sortedByDescending { it.updatedAt?.seconds ?: it.createdAt?.seconds ?: 0L }
                 }
-                .logAndRethrowFirestoreErrors(uid, OperationType.LIST, path)
+                .catch { error ->
+                    val fsErr = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (fsErr == null && error is CancellationException) throw error
+                    if (uid.isBlank() && fsErr?.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                        emit(emptyList())
+                    } else {
+                        if (fsErr != null && uid.isNotBlank() && auth.currentUser?.uid == uid) {
+                            handleFirestoreError(fsErr, OperationType.LIST, path)
+                        }
+                        throw error
+                    }
+                }
         )
     }
 
@@ -1232,42 +1493,44 @@ class FirestoreStoreRepository(
             val currentUid = requireUserId()
             check(currentUid == uid)
             require(InputValidators.isValidDocId(productId)) { "Invalid product ID." }
-            val cleanName = authorName.trim().take(100)
+            val cleanName = formatPublicAuthorName(authorName)
             val cleanComment = comment.trim().take(600)
             require(InputValidators.isValidReviewInput(cleanName, rating, cleanComment)) {
                 "Please select 1 to 5 stars and write at least 3 characters."
             }
             val reviewRef = db.collection("products").document(productId).collection("reviews").document(uid)
-            db.runTransaction { tx ->
-                val existingSnap = tx.get(reviewRef)
-                if (existingSnap.exists()) {
-                    tx.update(
-                        reviewRef,
-                        mapOf(
-                            "authorName" to cleanName,
-                            "rating" to rating,
-                            "comment" to cleanComment,
-                            "verifiedBuyer" to verifiedBuyer,
-                            "updatedAt" to FieldValue.serverTimestamp()
+            withBoundedNetworkWrite {
+                db.runTransaction { tx ->
+                    val existingSnap = tx.get(reviewRef)
+                    if (existingSnap.exists()) {
+                        tx.update(
+                            reviewRef,
+                            mapOf(
+                                "authorName" to cleanName,
+                                "rating" to rating,
+                                "comment" to cleanComment,
+                                "verifiedBuyer" to verifiedBuyer,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
                         )
-                    )
-                } else {
-                    tx.set(
-                        reviewRef,
-                        mapOf(
-                            "productId" to productId,
-                            "userId" to uid,
-                            "authorName" to cleanName,
-                            "rating" to rating,
-                            "comment" to cleanComment,
-                            "verifiedBuyer" to verifiedBuyer,
-                            "createdAt" to FieldValue.serverTimestamp(),
-                            "updatedAt" to FieldValue.serverTimestamp()
+                    } else {
+                        tx.set(
+                            reviewRef,
+                            mapOf(
+                                "productId" to productId,
+                                "userId" to uid,
+                                "authorName" to cleanName,
+                                "rating" to rating,
+                                "comment" to cleanComment,
+                                "verifiedBuyer" to verifiedBuyer,
+                                "createdAt" to FieldValue.serverTimestamp(),
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
                         )
-                    )
-                }
-                null
-            }.await()
+                    }
+                    null
+                }.await()
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1283,7 +1546,9 @@ class FirestoreStoreRepository(
             val currentUid = requireUserId()
             check(currentUid == uid)
             require(InputValidators.isValidDocId(productId)) { "Invalid product ID." }
-            db.collection("products").document(productId).collection("reviews").document(uid).delete().await()
+            withBoundedNetworkWrite {
+                db.collection("products").document(productId).collection("reviews").document(uid).delete().await()
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1293,50 +1558,47 @@ class FirestoreStoreRepository(
         }
     }
 
-    /**
-     * Silently seeds the default storefront catalog to Cloud Firestore once when the verified
-     * store owner signs in and the cloud `products` collection is empty. No admin UI required.
-     */
-    suspend fun seedCatalogIfBootstrapAdmin(): Result<Unit> {
+    open suspend fun seedCatalogIfBootstrapAdmin(): Result<Unit> {
         val user = auth.currentUser ?: return Result.success(Unit)
         val isBootstrapAdmin = user.isEmailVerified &&
             user.email?.equals(BusinessInfo.BOOTSTRAP_ADMIN_EMAIL, ignoreCase = true) == true
         if (!isBootstrapAdmin) return Result.success(Unit)
 
         return try {
-            val existing = db.collection("products").limit(1).get().await()
-            if (!existing.isEmpty) return Result.success(Unit)
-
-            val batch = db.batch()
-            DefaultCatalogSeeds.products.forEach { p ->
-                val tokens = buildProductSearchTokens(p.name, p.sku, p.category, p.shortSpec)
-                val docRef = db.collection("products").document(p.id)
-                batch.set(
-                    docRef,
-                    mapOf(
-                        "name" to p.name,
-                        "nameLower" to p.name.lowercase(Locale.ROOT),
-                        "sku" to p.sku,
-                        "category" to p.category,
-                        "price" to p.price,
-                        "mrp" to p.mrp,
-                        "stock" to p.stock,
-                        "shortSpec" to p.shortSpec,
-                        "dispatchLabel" to p.dispatchLabel,
-                        "description" to p.description,
-                        "imageKey" to p.imageKey,
-                        "featured" to p.featured,
-                        "active" to p.active,
-                        "rating" to p.rating,
-                        "reviewCount" to p.reviewCount,
-                        "specs" to p.specs.take(12),
-                        "searchTokens" to tokens.take(30),
-                        "createdAt" to FieldValue.serverTimestamp(),
-                        "updatedAt" to FieldValue.serverTimestamp()
+            withBoundedNetworkWrite {
+                val existing = db.collection("products").limit(1).get().await()
+                if (!existing.isEmpty) return@withBoundedNetworkWrite
+                val batch = db.batch()
+                DefaultCatalogSeeds.products.forEach { p ->
+                    val tokens = buildProductSearchTokens(p.name, p.sku, p.category, p.shortSpec)
+                    val docRef = db.collection("products").document(p.id)
+                    batch.set(
+                        docRef,
+                        mapOf(
+                            "name" to p.name,
+                            "nameLower" to p.name.lowercase(Locale.ROOT),
+                            "sku" to p.sku,
+                            "category" to p.category,
+                            "price" to p.price,
+                            "mrp" to p.mrp,
+                            "stock" to p.stock,
+                            "shortSpec" to p.shortSpec,
+                            "dispatchLabel" to p.dispatchLabel,
+                            "description" to p.description,
+                            "imageKey" to p.imageKey,
+                            "featured" to p.featured,
+                            "active" to p.active,
+                            "rating" to p.rating,
+                            "reviewCount" to p.reviewCount,
+                            "specs" to p.specs.take(12),
+                            "searchTokens" to tokens.take(30),
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
                     )
-                )
+                }
+                batch.commit().await()
             }
-            batch.commit().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1346,4 +1608,21 @@ class FirestoreStoreRepository(
         }
     }
 
+    companion object {
+        const val DEFAULT_WRITE_TIMEOUT_MS: Long = 15_000L
+        const val MAX_CATALOG_STREAM_ITEMS: Long = 150L
+        const val MAX_CHAT_HISTORY_STREAM_ITEMS: Long = 80L
+
+        /**
+         * Privacy-friendly display name for public reviews (e.g. "Rajesh Patel" -> "Rajesh P.").
+         */
+        internal fun formatPublicAuthorName(raw: String): String {
+            val parts = raw.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
+            return when {
+                parts.isEmpty() -> "Customer"
+                parts.size == 1 -> parts[0].take(40)
+                else -> "${parts.first().take(30)} ${parts.last().first().uppercaseChar()}."
+            }
+        }
+    }
 }

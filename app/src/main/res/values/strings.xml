@@ -35,12 +35,13 @@
     <string name="welcome_pillar_delivery">Express\nCOD</string>
     <string name="welcome_pillar_repair">Expert\nRepair</string>
     <string name="welcome_cta_get_started">Get Started</string>
+    <string name="welcome_cta_browse_guest">Browse Store as Guest</string>
     <string name="welcome_footer_reassurance">Trusted by homes, offices &amp; institutions for 30+ years.</string>
 
     <!-- Authentication Selection Screen -->
     <string name="auth_back_cd">Back to welcome</string>
     <string name="auth_title">Sign in or create account</string>
-    <string name="auth_subtitle">Use your Google account to sync orders, GST tax invoices, saved delivery addresses, and your store assistant history across devices.</string>
+    <string name="auth_subtitle">Use your Google account to sync orders, GST-inclusive bills, saved delivery addresses, and your store assistant history across devices.</string>
     <string name="auth_option_google">Continue with Google</string>
     <string name="auth_signing_in">Signing you in…</string>
     <string name="auth_retry_action">Try Again</string>

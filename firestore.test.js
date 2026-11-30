@@ -103,10 +103,24 @@ beforeEach(async () => {
   }
 });
 
-// 1. Global Unauthenticated Denial Across All Collections
-test("01. Unauthenticated requests are denied across all collections and subcollections", async () => {
+// 1. Guest Storefront Reads vs Strict Unauthenticated Denial Across Private/Admin Collections
+test("01. Guest storefront allows active products & published config reads; all private, draft, and write paths are denied", async () => {
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true }).firestore();
+  await assertSucceeds(adminDb.collection("products").doc("canon_g3000").set(makeProduct()));
+  await assertSucceeds(adminDb.collection("products").doc("draft_hidden").set(makeProduct({ active: false })));
+
   const unauthDb = testEnv.unauthenticatedContext().firestore();
-  await assertFails(unauthDb.collection("products").where("active", "==", true).get());
+  // Guest storefront reads allowed on active products, product reviews, published config, and published campaigns
+  const guestActive = await assertSucceeds(unauthDb.collection("products").where("active", "==", true).get());
+  assert.equal(guestActive.size, 1);
+  await assertSucceeds(unauthDb.collection("products").doc("canon_g3000").collection("reviews").get());
+  await assertSucceeds(unauthDb.collection("app_config").doc("published").get());
+  await assertSucceeds(unauthDb.collection("app_config").doc("published").collection("campaigns").where("status", "==", "PUBLISHED").get());
+
+  // Unfiltered product lists, hidden drafts, guest writes, and all private/admin collections strictly denied
+  await assertFails(unauthDb.collection("products").get());
+  await assertFails(unauthDb.collection("products").doc("draft_hidden").get());
+  await assertFails(unauthDb.collection("products").doc("canon_g3000").delete());
   await assertFails(unauthDb.collection("admins").doc(ADMIN_UID).get());
   await assertFails(unauthDb.collection("users").doc(ALICE_UID).get());
   await assertFails(unauthDb.collection("users").doc(ALICE_UID).collection("cart").get());
@@ -115,14 +129,13 @@ test("01. Unauthenticated requests are denied across all collections and subcoll
   await assertFails(unauthDb.collection("users").doc(ALICE_UID).collection("security_logs").get());
   await assertFails(unauthDb.collection("users").doc(ALICE_UID).collection("ai_chat_messages").get());
   await assertFails(unauthDb.collection("users").doc(ALICE_UID).collection("meta").doc("clock_sync").get());
-  await assertFails(unauthDb.collection("app_config").doc("published").get());
   await assertFails(unauthDb.collection("app_config").doc("draft").get());
   await assertFails(unauthDb.collection("app_config").doc("published").collection("history").get());
-  await assertFails(unauthDb.collection("app_config").doc("published").collection("campaigns").where("status", "==", "PUBLISHED").get());
   await assertFails(unauthDb.collection("orders").where("userId", "==", ALICE_UID).get());
   await assertFails(unauthDb.collection("service_tickets").where("userId", "==", ALICE_UID).get());
   await assertFails(unauthDb.collection("quotes").where("userId", "==", ALICE_UID).get());
   await assertFails(unauthDb.collection("contacts").where("userId", "==", ALICE_UID).get());
+  await assertFails(unauthDb.collection("ai_feedback_reports").get());
   await assertFails(unauthDb.collection("unknown_collection").doc("x").get());
 });
 
@@ -1439,5 +1452,58 @@ test("22. Server Clock Sync Anchor: owner updates valid serverTime; future times
   // Owner cleanup succeeds
   await assertSucceeds(aliceMeta(aliceDb).doc("clock_sync").delete());
 });
+
+// 23. ₹1 Price Tampering Prevention & AI Feedback Moderation Reports
+test("23. Price Tampering & AI Moderation: ₹1 cart/order line items fail against live /products; valid AI feedback report succeeds", async () => {
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true, admin: true }).firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@example.com", email_verified: true }).firestore();
+
+  await assertSucceeds(adminDb.collection("products").doc("canon_g3000").set(makeProduct({ price: 13499, mrp: 15999 })));
+
+  // Attempting to add ₹13,499 Canon printer to cart at ₹1 MUST fail against seeded /products/canon_g3000
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("cart").doc("canon_g3000").set({
+      productId: "canon_g3000",
+      productName: "Canon PIXMA G3000 All-in-One",
+      category: "Printers",
+      price: 1,
+      mrp: 15999,
+      quantity: 1,
+      imageKey: "canon_printer",
+      updatedAt: pastTime(500),
+    })
+  );
+
+  // Exact live price succeeds
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("cart").doc("canon_g3000").set({
+      productId: "canon_g3000",
+      productName: "Canon PIXMA G3000 All-in-One",
+      category: "Printers",
+      price: 13499,
+      mrp: 15999,
+      quantity: 1,
+      imageKey: "canon_printer",
+      updatedAt: pastTime(500),
+    })
+  );
+
+  // Valid Google Play AI moderation report succeeds for signed-in user; reading others' reports denied
+  await assertSucceeds(
+    aliceDb.collection("ai_feedback_reports").doc("rep_101").set({
+      userId: ALICE_UID,
+      messageId: "asst_msg_1",
+      reason: "Inaccurate price or stock",
+      details: "Quoted old toner price",
+      assistantExcerpt: "HP 12A toner is ₹3,999.",
+      status: "OPEN",
+      createdAt: pastTime(500),
+    })
+  );
+  await assertFails(aliceDb.collection("ai_feedback_reports").get());
+  const modQueue = await assertSucceeds(adminDb.collection("ai_feedback_reports").get());
+  assert.equal(modQueue.size, 1);
+});
+
 
 

@@ -1,8 +1,21 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.google.services)
 }
+
+val keystorePropertiesFile = rootProject.file("keystore.properties")
+val keystoreProperties = Properties().apply {
+    if (keystorePropertiesFile.exists()) {
+        keystorePropertiesFile.inputStream().use { load(it) }
+    }
+}
+val uploadStoreFilePath: String? =
+    keystoreProperties.getProperty("storeFile") ?: System.getenv("UPLOAD_STORE_FILE")
+val hasReleaseKeystore: Boolean =
+    !uploadStoreFilePath.isNullOrBlank() && rootProject.file(uploadStoreFilePath).exists()
 
 android {
     namespace = "com.mbinfoware.app"
@@ -12,8 +25,8 @@ android {
         applicationId = "com.mbinfoware.app"
         minSdk = 24
         targetSdk = 36
-        versionCode = 2
-        versionName = "2.0.0"
+        versionCode = 3
+        versionName = "2.1.0"
 
         vectorDrawables {
             useSupportLibrary = true
@@ -27,6 +40,17 @@ android {
             keyAlias = "androiddebugkey"
             keyPassword = "android"
         }
+        if (hasReleaseKeystore) {
+            create("releaseConfig") {
+                storeFile = rootProject.file(checkNotNull(uploadStoreFilePath))
+                storePassword = keystoreProperties.getProperty("storePassword")
+                    ?: System.getenv("UPLOAD_STORE_PASSWORD").orEmpty()
+                keyAlias = keystoreProperties.getProperty("keyAlias")
+                    ?: System.getenv("UPLOAD_KEY_ALIAS").orEmpty()
+                keyPassword = keystoreProperties.getProperty("keyPassword")
+                    ?: System.getenv("UPLOAD_KEY_PASSWORD").orEmpty()
+            }
+        }
     }
 
     buildTypes {
@@ -34,8 +58,20 @@ android {
             signingConfig = signingConfigs.getByName("debugConfig")
         }
         release {
-            isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("debugConfig")
+            isMinifyEnabled = true
+            isShrinkResources = true
+            signingConfig = if (hasReleaseKeystore) {
+                signingConfigs.getByName("releaseConfig")
+            } else {
+                logger.warn(
+                    "WARNING: keystore.properties / UPLOAD_STORE_FILE not configured yet. " +
+                        "Configure a private upload keystore before uploading bundleRelease to Google Play."
+                )
+                signingConfigs.getByName("debugConfig")
+            }
+            ndk {
+                debugSymbolLevel = "SYMBOL_TABLE"
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -51,6 +87,10 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+    }
+
+    testOptions {
+        unitTests.isReturnDefaultValues = true
     }
 
     packaging {
@@ -74,27 +114,22 @@ dependencies {
     implementation(libs.androidx.material3)
     implementation(libs.androidx.material.icons.extended)
 
-    // Firebase Cloud Database, Google Auth, AI Logic & App Check
+    // Firebase Cloud Database, Google Auth, Functions, AI Logic & App Check
     implementation(platform(libs.firebase.bom))
     implementation(libs.firebase.firestore)
     implementation(libs.firebase.auth)
+    implementation(libs.firebase.functions)
     implementation(libs.firebase.ai)
+    implementation(libs.firebase.appcheck.playintegrity)
     implementation(libs.firebase.appcheck.recaptcha)
-    implementation(libs.firebase.appcheck.debug)
+    debugImplementation(libs.firebase.appcheck.debug)
+
     implementation(libs.androidx.credentials)
     implementation(libs.androidx.credentials.play.services)
     implementation(libs.googleid)
     implementation(libs.kotlinx.coroutines.play.services)
     implementation(libs.coil.compose)
     implementation(libs.okhttp)
-
-    // Unused CameraX / ML Kit Face Detection / Biometric dependencies (commented out for APK size)
-    // implementation(libs.androidx.camera.core)
-    // implementation(libs.androidx.camera.camera2)
-    // implementation(libs.androidx.camera.lifecycle)
-    // implementation(libs.androidx.camera.view)
-    // implementation(libs.mlkit.face.detection)
-    // implementation(libs.androidx.biometric)
 
     // Local JVM Unit Testing
     testImplementation(libs.junit)
