@@ -554,12 +554,12 @@ fun ProfileManagementScreen(
                             Spacer(modifier = Modifier.width(14.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Privacy & Login Activity",
+                                    text = "Account & Data Privacy",
                                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                                     color = InkPrimary
                                 )
                                 Text(
-                                    text = "Screenshot protection & recent account activity",
+                                    text = "Privacy policy, terms & account deletion controls",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = InkSecondary
                                 )

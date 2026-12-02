@@ -26,6 +26,12 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (shouldEnforceWindowFlagSecure(isDebugBuild = BuildConfig.DEBUG, debugToggleEnabled = false)) {
+            window.setFlags(
+                WindowManager.LayoutParams.FLAG_SECURE,
+                WindowManager.LayoutParams.FLAG_SECURE
+            )
+        }
         // Configure Firebase App Check with launch intent before any UI, ViewModels, or Firebase calls
         configureAppCheck(this, intent)
         MbFirebaseMessagingService.ensureNotificationChannels(this)
@@ -51,7 +57,7 @@ class MainActivity : ComponentActivity() {
                         controller.isAppearanceLightNavigationBars = lightNavigationBars
                     },
                     onToggleScreenShield = { enabled ->
-                        if (enabled) {
+                        if (shouldEnforceWindowFlagSecure(isDebugBuild = BuildConfig.DEBUG, debugToggleEnabled = enabled)) {
                             window.setFlags(
                                 WindowManager.LayoutParams.FLAG_SECURE,
                                 WindowManager.LayoutParams.FLAG_SECURE
@@ -92,4 +98,8 @@ class MainActivity : ComponentActivity() {
             else -> null
         }
     }
+}
+
+internal fun shouldEnforceWindowFlagSecure(isDebugBuild: Boolean, debugToggleEnabled: Boolean): Boolean {
+    return !isDebugBuild || debugToggleEnabled
 }

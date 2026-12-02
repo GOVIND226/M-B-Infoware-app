@@ -68,4 +68,15 @@ class ProductSearchAndSecurityLogicTest {
         assertEquals(h1, h2)
         assertNotEquals(h1, h3)
     }
+
+    @Test
+    fun shouldEnforceWindowFlagSecure_alwaysTrueInReleaseAndRespectsToggleInDebug() {
+        // Release build (!isDebugBuild): screenshot blocking is permanently locked ON regardless of user preference
+        assertTrue(shouldEnforceWindowFlagSecure(isDebugBuild = false, debugToggleEnabled = false))
+        assertTrue(shouldEnforceWindowFlagSecure(isDebugBuild = false, debugToggleEnabled = true))
+
+        // Debug build (isDebugBuild): obeys developer testing toggle
+        assertFalse(shouldEnforceWindowFlagSecure(isDebugBuild = true, debugToggleEnabled = false))
+        assertTrue(shouldEnforceWindowFlagSecure(isDebugBuild = true, debugToggleEnabled = true))
+    }
 }

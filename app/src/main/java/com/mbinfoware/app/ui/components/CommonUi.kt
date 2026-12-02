@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -470,19 +471,17 @@ fun BlinkitProductCard(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(126.dp)
+                    .height(146.dp)
                     .clip(RoundedCornerShape(14.dp))
                     .background(CanvasBg),
                 contentAlignment = Alignment.Center
             ) {
                 ProductCatalogImage(
                     imageKey = product.imageKey,
-                    imageUrl = product.imageUrl,
+                    imageUrl = product.primaryImageUrl,
                     contentDescription = product.name,
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(12.dp)
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
                 )
 
                 if (product.discountPercent > 0) {

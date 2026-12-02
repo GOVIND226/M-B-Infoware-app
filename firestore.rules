@@ -110,6 +110,19 @@ service cloud.firestore {
 
     // --- ENTITY VALIDATION BLUEPRINTS (ANTI-UPDATE-GAP) ---
 
+    function isValidHttpsUrlList8(urls) {
+      return urls is list &&
+             urls.size() <= 8 &&
+             (urls.size() < 1 || isValidOptionalHttpsUrl(urls[0])) &&
+             (urls.size() < 2 || isValidOptionalHttpsUrl(urls[1])) &&
+             (urls.size() < 3 || isValidOptionalHttpsUrl(urls[2])) &&
+             (urls.size() < 4 || isValidOptionalHttpsUrl(urls[3])) &&
+             (urls.size() < 5 || isValidOptionalHttpsUrl(urls[4])) &&
+             (urls.size() < 6 || isValidOptionalHttpsUrl(urls[5])) &&
+             (urls.size() < 7 || isValidOptionalHttpsUrl(urls[6])) &&
+             (urls.size() < 8 || isValidOptionalHttpsUrl(urls[7]));
+    }
+
     function isValidProduct(data) {
       return data.name is string && data.name.size() >= 2 && data.name.size() <= 120 &&
              (!('nameLower' in data) || (data.nameLower is string && data.nameLower.size() >= 2 && data.nameLower.size() <= 120)) &&
@@ -122,14 +135,20 @@ service cloud.firestore {
              data.shortSpec is string && data.shortSpec.size() >= 1 && data.shortSpec.size() <= 80 &&
              data.dispatchLabel is string && data.dispatchLabel.size() >= 1 && data.dispatchLabel.size() <= 40 &&
              data.description is string && data.description.size() >= 4 && data.description.size() <= 1500 &&
+             (!('longDescription' in data) || (data.longDescription is string && data.longDescription.size() <= 4000)) &&
              data.imageKey is string && data.imageKey.size() >= 1 && data.imageKey.size() <= 60 &&
              (!('imageUrl' in data) || isValidOptionalHttpsUrl(data.imageUrl)) &&
+             (!('imageUrls' in data) || isValidHttpsUrlList8(data.imageUrls)) &&
+             (!('galleryImageKeys' in data) || (data.galleryImageKeys is list && data.galleryImageKeys.size() <= 8 && (data.galleryImageKeys.size() == 0 || data.galleryImageKeys[0] is string))) &&
              (!('hsnCode' in data) || (data.hsnCode is string && data.hsnCode.size() <= 12)) &&
              data.featured is bool &&
              data.active is bool &&
              data.rating is number && data.rating >= 0 && data.rating <= 5 &&
              data.reviewCount is int && data.reviewCount >= 0 && data.reviewCount <= 1000000 &&
-             data.specs is list && data.specs.size() <= 12 && (data.specs.size() == 0 || data.specs[0] is string) &&
+             data.specs is list && data.specs.size() <= 20 && (data.specs.size() == 0 || data.specs[0] is string) &&
+             (!('technicalSpecs' in data) || (data.technicalSpecs is list && data.technicalSpecs.size() <= 24 && (data.technicalSpecs.size() == 0 || data.technicalSpecs[0] is string))) &&
+             (!('inTheBox' in data) || (data.inTheBox is list && data.inTheBox.size() <= 12 && (data.inTheBox.size() == 0 || data.inTheBox[0] is string))) &&
+             (!('warrantySummary' in data) || (data.warrantySummary is string && data.warrantySummary.size() <= 300)) &&
              (!('searchTokens' in data) || (data.searchTokens is list && data.searchTokens.size() <= 30 && (data.searchTokens.size() == 0 || data.searchTokens[0] is string))) &&
              (!('deletedAt' in data) || data.deletedAt == null || isValidTimestamp(data.deletedAt)) &&
              isValidTimestamp(data.createdAt) &&
@@ -567,8 +586,10 @@ service cloud.firestore {
                        ]) &&
                        incoming().keys().hasOnly([
                          'name', 'nameLower', 'brand', 'sku', 'category', 'price', 'mrp', 'stock',
-                         'shortSpec', 'dispatchLabel', 'description', 'imageKey', 'imageUrl',
-                         'hsnCode', 'featured', 'active', 'rating', 'reviewCount', 'specs',
+                         'shortSpec', 'dispatchLabel', 'description', 'longDescription',
+                         'imageKey', 'imageUrl', 'imageUrls', 'galleryImageKeys',
+                         'hsnCode', 'featured', 'active', 'rating', 'reviewCount',
+                         'specs', 'technicalSpecs', 'inTheBox', 'warrantySummary',
                          'searchTokens', 'deletedAt', 'createdAt', 'updatedAt'
                        ]) &&
                        isValidProduct(incoming()) &&
@@ -582,8 +603,10 @@ service cloud.firestore {
                        isAdmin() &&
                        incoming().diff(existing()).affectedKeys().hasOnly([
                          'name', 'nameLower', 'brand', 'sku', 'category', 'price', 'mrp', 'stock',
-                         'shortSpec', 'dispatchLabel', 'description', 'imageKey', 'imageUrl',
-                         'hsnCode', 'featured', 'active', 'rating', 'reviewCount', 'specs',
+                         'shortSpec', 'dispatchLabel', 'description', 'longDescription',
+                         'imageKey', 'imageUrl', 'imageUrls', 'galleryImageKeys',
+                         'hsnCode', 'featured', 'active', 'rating', 'reviewCount',
+                         'specs', 'technicalSpecs', 'inTheBox', 'warrantySummary',
                          'searchTokens', 'deletedAt', 'updatedAt'
                        ]);
 

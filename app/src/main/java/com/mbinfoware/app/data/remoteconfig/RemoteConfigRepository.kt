@@ -76,10 +76,23 @@ interface RemoteConfigRemoteDataSource {
  * - Exact historical-value-preserving atomic `WriteBatch` rollback matching Stage 1 `firestore.rules`.
  */
 class FirestoreRemoteConfigRepository(
-    private val db: FirebaseFirestore,
+    private val dbProvider: () -> FirebaseFirestore,
     private val auth: FirebaseAuth = Firebase.auth,
     private val clockProbeTimeoutMs: Long = DEFAULT_CLOCK_PROBE_TIMEOUT_MS
 ) : RemoteConfigRemoteDataSource {
+
+    constructor(
+        db: FirebaseFirestore,
+        auth: FirebaseAuth = Firebase.auth,
+        clockProbeTimeoutMs: Long = DEFAULT_CLOCK_PROBE_TIMEOUT_MS
+    ) : this(
+        dbProvider = { db },
+        auth = auth,
+        clockProbeTimeoutMs = clockProbeTimeoutMs
+    )
+
+    private val db: FirebaseFirestore
+        get() = dbProvider()
 
     private val publishedDocRef
         get() = db.collection(RemoteConfigConstants.COLLECTION_APP_CONFIG)
@@ -97,30 +110,36 @@ class FirestoreRemoteConfigRepository(
 
     override fun observePublishedDocument(): Flow<RemotePublishedDocumentEvent> = callbackFlow {
         val path = "${RemoteConfigConstants.COLLECTION_APP_CONFIG}/${RemoteConfigConstants.DOC_PUBLISHED}"
-        val listener = publishedDocRef.addSnapshotListener { snapshot, error ->
-            if (error != null) {
-                handleFirestoreError(error, OperationType.GET, path)
-                trySend(RemotePublishedDocumentEvent.Error(error))
-                // Terminal Firestore listener error: close flow cleanly instead of hanging indefinitely.
-                close()
-                return@addSnapshotListener
-            }
-            if (snapshot == null || !snapshot.exists()) {
-                trySend(RemotePublishedDocumentEvent.Missing)
-                return@addSnapshotListener
-            }
-            val data = snapshot.getData(DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-            if (data == null) {
-                trySend(RemotePublishedDocumentEvent.Missing)
-            } else {
-                trySend(
-                    RemotePublishedDocumentEvent.Document(
-                        data = data,
-                        isFromFirestoreCache = snapshot.metadata.isFromCache,
-                        hasPendingWrites = snapshot.metadata.hasPendingWrites()
+        val listener = try {
+            publishedDocRef.addSnapshotListener { snapshot, error ->
+                if (error != null) {
+                    handleFirestoreError(error, OperationType.GET, path)
+                    trySend(RemotePublishedDocumentEvent.Error(error))
+                    // Terminal Firestore listener error: close flow cleanly instead of hanging indefinitely.
+                    close()
+                    return@addSnapshotListener
+                }
+                if (snapshot == null || !snapshot.exists()) {
+                    trySend(RemotePublishedDocumentEvent.Missing)
+                    return@addSnapshotListener
+                }
+                val data = snapshot.getData(DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                if (data == null) {
+                    trySend(RemotePublishedDocumentEvent.Missing)
+                } else {
+                    trySend(
+                        RemotePublishedDocumentEvent.Document(
+                            data = data,
+                            isFromFirestoreCache = snapshot.metadata.isFromCache,
+                            hasPendingWrites = snapshot.metadata.hasPendingWrites()
+                        )
                     )
-                )
+                }
             }
+        } catch (e: IllegalStateException) {
+            trySend(RemotePublishedDocumentEvent.Error(e))
+            close()
+            return@callbackFlow
         }
         awaitClose { listener.remove() }
     }
@@ -128,26 +147,32 @@ class FirestoreRemoteConfigRepository(
     override fun observePublishedCampaignDocuments(): Flow<RemoteCampaignsEvent> = callbackFlow {
         val path = "${RemoteConfigConstants.COLLECTION_APP_CONFIG}/${RemoteConfigConstants.DOC_PUBLISHED}/${RemoteConfigConstants.SUBCOLLECTION_CAMPAIGNS}"
         // Security rules allow customer reads only for PUBLISHED campaigns
-        val query = campaignsCollectionRef.whereEqualTo("status", CampaignStatus.PUBLISHED.wireValue)
-        val listener = query.addSnapshotListener { snapshot, error ->
-            if (error != null) {
-                handleFirestoreError(error, OperationType.LIST, path)
-                trySend(RemoteCampaignsEvent.Error(error))
-                // Terminal Firestore listener error: close flow cleanly instead of hanging indefinitely.
-                close()
-                return@addSnapshotListener
-            }
-            val docs = snapshot?.documents?.mapNotNull { doc ->
-                val data = doc.getData(DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) ?: return@mapNotNull null
-                RawCampaignDoc(id = doc.id, data = data)
-            }.orEmpty()
-            trySend(
-                RemoteCampaignsEvent.Snapshot(
-                    documents = docs,
-                    isFromFirestoreCache = snapshot?.metadata?.isFromCache ?: false,
-                    hasPendingWrites = snapshot?.metadata?.hasPendingWrites() ?: false
+        val listener = try {
+            val query = campaignsCollectionRef.whereEqualTo("status", CampaignStatus.PUBLISHED.wireValue)
+            query.addSnapshotListener { snapshot, error ->
+                if (error != null) {
+                    handleFirestoreError(error, OperationType.LIST, path)
+                    trySend(RemoteCampaignsEvent.Error(error))
+                    // Terminal Firestore listener error: close flow cleanly instead of hanging indefinitely.
+                    close()
+                    return@addSnapshotListener
+                }
+                val docs = snapshot?.documents?.mapNotNull { doc ->
+                    val data = doc.getData(DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) ?: return@mapNotNull null
+                    RawCampaignDoc(id = doc.id, data = data)
+                }.orEmpty()
+                trySend(
+                    RemoteCampaignsEvent.Snapshot(
+                        documents = docs,
+                        isFromFirestoreCache = snapshot?.metadata?.isFromCache ?: false,
+                        hasPendingWrites = snapshot?.metadata?.hasPendingWrites() ?: false
+                    )
                 )
-            )
+            }
+        } catch (e: IllegalStateException) {
+            trySend(RemoteCampaignsEvent.Error(e))
+            close()
+            return@callbackFlow
         }
         awaitClose { listener.remove() }
     }
@@ -539,13 +564,18 @@ class FirestoreRemoteConfigRepository(
         }
 
         fun create(context: Context): FirestoreRemoteConfigRepository {
-            val databaseId = context.getString(R.string.firestore_database_id)
-            val firestore = if (databaseId.isNotBlank() && databaseId != "(default)") {
-                Firebase.firestore(databaseId)
-            } else {
-                Firebase.firestore
-            }
-            return FirestoreRemoteConfigRepository(firestore, Firebase.auth)
+            val appContext = context.applicationContext
+            val databaseId = appContext.getString(R.string.firestore_database_id)
+            return FirestoreRemoteConfigRepository(
+                dbProvider = {
+                    if (databaseId.isNotBlank() && databaseId != "(default)") {
+                        FirebaseFirestore.getInstance(databaseId)
+                    } else {
+                        FirebaseFirestore.getInstance()
+                    }
+                },
+                auth = Firebase.auth
+            )
         }
     }
 }

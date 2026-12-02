@@ -24,23 +24,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.FavoriteBorder
-import androidx.compose.material.icons.filled.Remove
-import androidx.compose.material.icons.filled.RequestQuote
-import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -49,7 +35,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -58,7 +43,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
@@ -67,31 +51,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.mbinfoware.app.data.model.InputValidators
 import com.mbinfoware.app.data.model.Product
-import com.mbinfoware.app.data.model.ProductReview
-import com.mbinfoware.app.data.model.formatInr
-import com.mbinfoware.app.data.model.formatTimestamp
 import com.mbinfoware.app.ui.components.BlinkitProductCard
-import com.mbinfoware.app.ui.components.ProductCatalogImage
-import com.mbinfoware.app.ui.theme.ActionGreen
-import com.mbinfoware.app.ui.theme.ActionGreenSoft
 import com.mbinfoware.app.ui.theme.BorderHairline
 import com.mbinfoware.app.ui.theme.BrandBlue
-import com.mbinfoware.app.ui.theme.BrandBlueBorder
-import com.mbinfoware.app.ui.theme.BrandBlueSoft
-import com.mbinfoware.app.ui.theme.CanvasBg
-import com.mbinfoware.app.ui.theme.DangerRed
-import com.mbinfoware.app.ui.theme.DangerSoft
 import com.mbinfoware.app.ui.theme.InkMuted
 import com.mbinfoware.app.ui.theme.InkPrimary
 import com.mbinfoware.app.ui.theme.InkSecondary
 import com.mbinfoware.app.ui.theme.LocalStorefrontThemePalette
-import com.mbinfoware.app.ui.theme.StarYellow
 import com.mbinfoware.app.ui.theme.SurfaceWhite
 import com.mbinfoware.app.ui.viewmodel.StoreUiState
 
@@ -369,360 +339,6 @@ fun ShopScreen(
                         }
                         repeat(columnsCount - rowProducts.size) {
                             Spacer(modifier = Modifier.weight(1f))
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun ProductDetailDialog(
-    product: Product,
-    quantityInCart: Long,
-    isWishlisted: Boolean = false,
-    wishlistEnabled: Boolean = true,
-    currentUserId: String = "",
-    reviews: List<ProductReview> = emptyList(),
-    isLoadingReviews: Boolean = false,
-    isBusy: Boolean = false,
-    onDismiss: () -> Unit,
-    onIncrement: () -> Unit,
-    onDecrement: () -> Unit,
-    onToggleWishlist: () -> Unit = {},
-    onRequestQuote: () -> Unit,
-    onSubmitReview: (rating: Long, comment: String) -> Unit = { _, _ -> },
-    onDeleteReview: () -> Unit = {},
-    quoteRequestsEnabled: Boolean = true,
-    productReviewsEnabled: Boolean = true
-) {
-    val myReview = remember(reviews, currentUserId) {
-        if (currentUserId.isBlank()) null else reviews.firstOrNull { it.userId == currentUserId }
-    }
-    var selectedStars by rememberSaveable(product.id, myReview?.id) { mutableIntStateOf((myReview?.rating ?: 5L).toInt()) }
-    var reviewText by rememberSaveable(product.id, myReview?.id) { mutableStateOf(myReview?.comment.orEmpty()) }
-    val hasRealRatings = reviews.isNotEmpty() || product.reviewCount > 0L
-    val displayRating = remember(product.rating, reviews) {
-        if (reviews.isEmpty()) product.rating else reviews.map { it.rating }.average()
-    }
-
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
-    ) {
-        Surface(
-            shape = RoundedCornerShape(26.dp),
-            color = SurfaceWhite,
-            border = BorderStroke(1.dp, BorderHairline),
-            modifier = Modifier
-                .widthIn(max = 580.dp)
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 24.dp)
-        ) {
-            Column(
-                modifier = Modifier
-                    .verticalScroll(rememberScrollState())
-                    .padding(22.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = if (product.stock > 0L) ActionGreenSoft else DangerSoft
-                    ) {
-                        Text(
-                            text = if (product.stock > 0L) "In Stock • ${product.dispatchLabel}" else "Currently Out of Stock",
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                            color = if (product.stock > 0L) ActionGreen else DangerRed,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
-                        )
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (wishlistEnabled) {
-                            IconButton(onClick = onToggleWishlist, modifier = Modifier.size(48.dp)) {
-                                Icon(
-                                    imageVector = if (isWishlisted) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                                    contentDescription = if (isWishlisted) "Remove from saved items" else "Save item",
-                                    tint = if (isWishlisted) DangerRed else InkMuted
-                                )
-                            }
-                        }
-                        IconButton(onClick = onDismiss, modifier = Modifier.size(48.dp)) {
-                            Icon(Icons.Filled.Close, contentDescription = "Close", tint = InkSecondary)
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(195.dp)
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(CanvasBg),
-                    contentAlignment = Alignment.Center
-                ) {
-                    ProductCatalogImage(
-                        imageKey = product.imageKey,
-                        imageUrl = product.imageUrl,
-                        contentDescription = product.name,
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier.fillMaxSize().padding(16.dp)
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(16.dp))
-                Text("${product.category} • SKU ${product.sku}", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = BrandBlue)
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(product.name, style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold), color = InkPrimary)
-
-                Spacer(modifier = Modifier.height(10.dp))
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(formatInr(product.price), style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold), color = InkPrimary)
-                    if (product.mrp > product.price) {
-                        Text(
-                            formatInr(product.mrp),
-                            style = MaterialTheme.typography.bodyMedium.copy(textDecoration = TextDecoration.LineThrough),
-                            color = InkMuted
-                        )
-                        Surface(shape = RoundedCornerShape(8.dp), color = BrandBlueSoft) {
-                            Text(
-                                "${product.discountPercent}% OFF",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                color = BrandBlue,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                            )
-                        }
-                    }
-                }
-                Text("Inclusive of 18% GST • HSN ${product.effectiveHsnCode}", style = MaterialTheme.typography.labelSmall, color = InkMuted)
-
-                Spacer(modifier = Modifier.height(14.dp))
-                Text(product.description, style = MaterialTheme.typography.bodyMedium, color = InkSecondary)
-
-                if (product.specs.isNotEmpty()) {
-                    Spacer(modifier = Modifier.height(16.dp))
-                    Text("Highlights", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = InkPrimary)
-                    Spacer(modifier = Modifier.height(8.dp))
-                    product.specs.forEach { spec ->
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 4.dp)) {
-                            Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = ActionGreen, modifier = Modifier.size(17.dp))
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(spec, style = MaterialTheme.typography.bodyMedium, color = InkPrimary)
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(22.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                    if (quoteRequestsEnabled) {
-                        OutlinedButton(
-                            onClick = onRequestQuote,
-                            shape = RoundedCornerShape(14.dp),
-                            border = BorderStroke(1.dp, BrandBlueBorder),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(52.dp)
-                                .testTag("detail_request_quote_button")
-                        ) {
-                            Icon(Icons.Filled.RequestQuote, contentDescription = null, tint = BrandBlue, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Bulk Price", color = BrandBlue, fontWeight = FontWeight.Bold)
-                        }
-                    }
-
-                    if (quantityInCart == 0L) {
-                        Button(
-                            onClick = onIncrement,
-                            enabled = product.stock > 0L,
-                            shape = RoundedCornerShape(14.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = BrandBlue, contentColor = Color.White),
-                            modifier = Modifier.weight(1f).height(52.dp).testTag("detail_add_to_cart_button")
-                        ) {
-                            Text(
-                                text = if (product.stock > 0L) "Add to Cart" else "Out of Stock",
-                                fontWeight = FontWeight.ExtraBold
-                            )
-                        }
-                    } else {
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = BrandBlue,
-                            modifier = Modifier.weight(1f).height(52.dp)
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceEvenly,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                IconButton(onClick = onDecrement, modifier = Modifier.size(48.dp)) {
-                                    Icon(Icons.Filled.Remove, contentDescription = "Decrease", tint = Color.White)
-                                }
-                                Text("$quantityInCart", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold), color = Color.White)
-                                IconButton(onClick = onIncrement, modifier = Modifier.size(48.dp)) {
-                                    Icon(Icons.Filled.Add, contentDescription = "Increase", tint = Color.White)
-                                }
-                            }
-                        }
-                    }
-                }
-
-                if (productReviewsEnabled) {
-                    Spacer(modifier = Modifier.height(22.dp))
-                    HorizontalDivider(color = BorderHairline)
-                    Spacer(modifier = Modifier.height(16.dp))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Customer Reviews (${reviews.size})",
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                            color = InkPrimary
-                        )
-                        if (hasRealRatings) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Filled.Star, contentDescription = null, tint = StarYellow, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(
-                                    text = String.format(java.util.Locale.US, "%.1f", displayRating),
-                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                    color = InkPrimary
-                                )
-                            }
-                        } else {
-                            Text("New Arrival", style = MaterialTheme.typography.labelMedium, color = BrandBlue, fontWeight = FontWeight.Bold)
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = CanvasBg,
-                        border = BorderStroke(1.dp, BorderHairline),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text(
-                                text = if (myReview != null) "Update Your Review" else "Write a Review",
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                color = InkPrimary
-                            )
-                            Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
-                                (1..5).forEach { star ->
-                                    IconButton(
-                                        onClick = { selectedStars = star },
-                                        modifier = Modifier.size(48.dp).testTag("review_star_$star")
-                                    ) {
-                                        Icon(
-                                            imageVector = if (star <= selectedStars) Icons.Filled.Star else Icons.Outlined.StarOutline,
-                                            contentDescription = "$star stars",
-                                            tint = if (star <= selectedStars) StarYellow else InkMuted,
-                                            modifier = Modifier.size(26.dp)
-                                        )
-                                    }
-                                }
-                            }
-                            OutlinedTextField(
-                                value = reviewText,
-                                onValueChange = { reviewText = it },
-                                label = { Text("Share your experience (min 3 chars)") },
-                                minLines = 2,
-                                modifier = Modifier.fillMaxWidth().testTag("review_comment_input")
-                            )
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                                Button(
-                                    onClick = { onSubmitReview(selectedStars.toLong(), reviewText) },
-                                    enabled = !isBusy && (currentUserId.isBlank() || reviewText.trim().length in 3..600),
-                                    shape = RoundedCornerShape(12.dp),
-                                    colors = ButtonDefaults.buttonColors(containerColor = BrandBlue, contentColor = Color.White),
-                                    modifier = Modifier.weight(1f).height(48.dp).testTag("submit_review_button")
-                                ) {
-                                    Text(
-                                        text = when {
-                                            currentUserId.isBlank() -> "Sign In to Review"
-                                            myReview != null -> "Update Review"
-                                            else -> "Post Review"
-                                        },
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-                                if (myReview != null) {
-                                    OutlinedButton(
-                                        onClick = {
-                                            reviewText = ""
-                                            onDeleteReview()
-                                        },
-                                        enabled = !isBusy,
-                                        shape = RoundedCornerShape(12.dp),
-                                        border = BorderStroke(1.dp, BorderHairline),
-                                        modifier = Modifier.height(48.dp).testTag("delete_review_button")
-                                    ) {
-                                        Icon(Icons.Filled.DeleteOutline, contentDescription = "Delete review", tint = DangerRed, modifier = Modifier.size(18.dp))
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    if (isLoadingReviews) {
-                        Box(modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator(color = BrandBlue, strokeWidth = 2.dp, modifier = Modifier.size(22.dp))
-                        }
-                    } else if (reviews.isEmpty()) {
-                        Text(
-                            text = "No customer reviews yet. Be the first to rate this product!",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = InkMuted
-                        )
-                    } else {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            reviews.take(15).forEach { review ->
-                                Surface(
-                                    shape = RoundedCornerShape(14.dp),
-                                    color = SurfaceWhite,
-                                    border = BorderStroke(1.dp, BorderHairline),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                                Text(review.authorName, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold), color = InkPrimary)
-                                                if (review.verifiedBuyer) {
-                                                    Surface(shape = RoundedCornerShape(50), color = ActionGreenSoft) {
-                                                        Text(
-                                                            text = "Verified Buyer",
-                                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                                            color = ActionGreen,
-                                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                                Icon(Icons.Filled.Star, contentDescription = null, tint = StarYellow, modifier = Modifier.size(14.dp))
-                                                Spacer(modifier = Modifier.width(2.dp))
-                                                Text("${review.rating}/5", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = InkPrimary)
-                                            }
-                                        }
-                                        Text(review.comment, style = MaterialTheme.typography.bodySmall, color = InkSecondary)
-                                        Text(formatTimestamp(review.updatedAt ?: review.createdAt), style = MaterialTheme.typography.labelSmall, color = InkMuted)
-                                    }
-                                }
-                            }
                         }
                     }
                 }

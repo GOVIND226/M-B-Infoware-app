@@ -317,6 +317,42 @@ class AuthWelcomeFlowTest {
         )
     }
 
+    @Test
+    fun scenario12_multiAccountSwitchRoundTrip_incrementsSessionGenerationForFreshViewModels() {
+        val controller = AuthFlowController()
+        controller.onSessionValidated(SessionValidationResult.UNAUTHENTICATED, null)
+        controller.onSplashFinished()
+        controller.onGetStartedClicked()
+
+        // 1. Sign in as Account A
+        assertTrue(controller.tryBeginSignIn())
+        controller.onSignInSucceeded("uid_account_A")
+        val keyAccountAFirst = "${controller.state.value.activeUserId}_gen${controller.state.value.sessionGeneration}"
+
+        // 2. Sign out of Account A
+        controller.onExplicitSignOut()
+        assertEquals(AuthEntryDestination.AUTH_SELECTION, controller.state.value.destination)
+
+        // 3. Sign in as Account B
+        assertTrue(controller.tryBeginSignIn())
+        controller.onSignInSucceeded("uid_account_B")
+        val keyAccountB = "${controller.state.value.activeUserId}_gen${controller.state.value.sessionGeneration}"
+
+        // 4. Sign out of Account B
+        controller.onExplicitSignOut()
+
+        // 5. Sign back in as Account A — must get a brand-new session key so terminated Firestore ViewModels are never reused
+        assertTrue(controller.tryBeginSignIn())
+        controller.onSignInSucceeded("uid_account_A")
+        val keyAccountASecond = "${controller.state.value.activeUserId}_gen${controller.state.value.sessionGeneration}"
+
+        assertTrue(keyAccountAFirst != keyAccountB)
+        assertTrue(
+            "Expected returning to Account A to produce a fresh session key ($keyAccountAFirst vs $keyAccountASecond)",
+            keyAccountAFirst != keyAccountASecond
+        )
+    }
+
     private class FakeAuthSessionValidator(
         private val result: SessionValidationResult,
         private val uid: String?

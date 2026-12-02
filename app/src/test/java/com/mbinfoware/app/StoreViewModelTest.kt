@@ -229,18 +229,27 @@ class StoreViewModelTest {
         )
         advanceUntilIdle()
 
-        // Opening Quote dialog from Product Detail remembers and restores the product on close
+        // Opening Product Detail navigates to full-page PRODUCT_DETAIL; Quote dialog overlays cleanly
+        vm.navigateTo(AppPage.SHOP, isBottomTab = true)
         val printer = DefaultCatalogSeeds.products.first()
+        assertTrue("Seed product should expose multiple swipeable gallery slides", printer.gallerySlides.size >= 2)
         vm.openProductDetail(printer)
+        assertEquals(AppPage.PRODUCT_DETAIL, vm.uiState.value.currentPage)
         assertEquals(printer.id, vm.uiState.value.selectedProduct?.id)
 
         vm.openQuoteDialog(printer)
-        assertNull(vm.uiState.value.selectedProduct)
+        assertEquals(AppPage.PRODUCT_DETAIL, vm.uiState.value.currentPage)
         assertEquals(printer.id, vm.uiState.value.quoteProduct?.id)
 
-        vm.closeQuoteDialog()
+        // First Back closes Quote dialog while staying on full-page Product Detail; second Back returns to SHOP
+        assertTrue(vm.navigateBack())
         assertNull(vm.uiState.value.quoteProduct)
+        assertEquals(AppPage.PRODUCT_DETAIL, vm.uiState.value.currentPage)
         assertEquals(printer.id, vm.uiState.value.selectedProduct?.id)
+
+        assertTrue(vm.navigateBack())
+        assertEquals(AppPage.SHOP, vm.uiState.value.currentPage)
+        assertNull(vm.uiState.value.selectedProduct)
 
         // Onboarding guard: street filled WITHOUT valid phone must NOT mark onboardingCompleted and drop address
         vm.completeOnboardingAndProfile(

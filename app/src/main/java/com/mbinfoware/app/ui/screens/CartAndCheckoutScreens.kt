@@ -189,14 +189,13 @@ fun CartBottomSheet(
                             ) {
                                 ProductCatalogImage(
                                     imageKey = entry.imageKey,
-                                    imageUrl = matchingProduct.imageUrl.ifBlank { entry.imageUrl },
+                                    imageUrl = matchingProduct.primaryImageUrl.ifBlank { entry.imageUrl },
                                     contentDescription = entry.productName,
-                                    contentScale = ContentScale.Fit,
+                                    contentScale = ContentScale.Crop,
                                     modifier = Modifier
                                         .size(56.dp)
                                         .clip(RoundedCornerShape(12.dp))
                                         .background(CanvasBg)
-                                        .padding(6.dp)
                                 )
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {

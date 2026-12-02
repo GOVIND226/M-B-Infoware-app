@@ -1,0 +1,51 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isStaffOrOwner() {
+      return isSignedIn() && (
+        (
+          request.auth.token.email_verified == true &&
+          (
+            request.auth.token.admin == true ||
+            request.auth.token.email == 'patadiagovind07@gmail.com'
+          )
+        ) ||
+        (
+          request.auth.token.staffActive == true &&
+          (request.auth.token.role == 'OWNER' || request.auth.token.role == 'EMPLOYEE')
+        )
+      );
+    }
+
+    // Multi-photo product gallery uploads from MB Infoware Admin App (max 5 MB, image MIME types only)
+    match /products/{productId}/{fileName} {
+      allow read: if true;
+      allow create, update: if isStaffOrOwner() &&
+                               productId.size() <= 128 &&
+                               fileName.size() <= 140 &&
+                               request.resource.size < 5 * 1024 * 1024 &&
+                               request.resource.contentType.matches('image/.*');
+      allow delete: if isStaffOrOwner();
+    }
+
+    // Storefront promotional banner uploads from Owner Admin App
+    match /banners/{fileName} {
+      allow read: if true;
+      allow create, update: if isStaffOrOwner() &&
+                               fileName.size() <= 140 &&
+                               request.resource.size < 5 * 1024 * 1024 &&
+                               request.resource.contentType.matches('image/.*');
+      allow delete: if isStaffOrOwner();
+    }
+
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

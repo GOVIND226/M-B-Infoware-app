@@ -9,6 +9,7 @@ import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.mbinfoware.app.BuildConfig
 import com.mbinfoware.app.data.ai.AiChatCoordinator
 import com.mbinfoware.app.data.ai.AiChatMessage
 import com.mbinfoware.app.data.ai.AiChatUiState
@@ -127,7 +128,7 @@ class StoreViewModel(
 
     private val initialPage: AppPage = runCatching {
         savedStateHandle?.get<String>(KEY_SAVED_PAGE)?.let { AppPage.valueOf(it) }
-    }.getOrNull()?.takeIf { it != AppPage.ORDER_CONFIRMATION } ?: AppPage.HOME
+    }.getOrNull()?.takeIf { it != AppPage.ORDER_CONFIRMATION && it != AppPage.PRODUCT_DETAIL } ?: AppPage.HOME
 
     private val streamsJob = SupervisorJob(viewModelScope.coroutineContext[kotlinx.coroutines.Job])
     private val streamsScope = CoroutineScope(viewModelScope.coroutineContext + streamsJob)
@@ -284,12 +285,6 @@ class StoreViewModel(
             repository.observeWishlist(currentUserId)
                 .catch { handleStreamError("wishlist", it) }
                 .collect { ids -> _uiState.update { it.copy(wishlistIds = ids) } }
-        }
-
-        streamsScope.launch {
-            repository.observeSecurityLogs(currentUserId)
-                .catch { handleStreamError("security_logs", it) }
-                .collect { logs -> _uiState.update { it.copy(securityLogs = logs) } }
         }
 
         streamsScope.launch {
@@ -488,6 +483,10 @@ class StoreViewModel(
             closeQuoteDialog()
             return true
         }
+        if (state.currentPage == AppPage.PRODUCT_DETAIL) {
+            closeProductDetail()
+            return true
+        }
         if (state.selectedProduct != null) {
             closeProductDetail()
             return true
@@ -516,20 +515,51 @@ class StoreViewModel(
         it.copy(searchQuery = "", selectedCategory = "All", selectedPriceRange = "All", selectedSort = "Featured")
     }
 
-    fun openProductDetail(product: Product) = _uiState.update { it.copy(selectedProduct = product) }
-    fun closeProductDetail() = _uiState.update { it.copy(selectedProduct = null) }
+    fun openProductDetail(product: Product) {
+        savedStateHandle?.set(KEY_SAVED_PAGE, AppPage.PRODUCT_DETAIL.name)
+        _uiState.update { state ->
+            val cleanPrevHistory = state.pageHistory.filterNot {
+                it == AppPage.ORDER_CONFIRMATION || it == AppPage.PRODUCT_DETAIL
+            }
+            val newHistory = if (state.currentPage != AppPage.PRODUCT_DETAIL) {
+                (cleanPrevHistory + state.currentPage).takeLast(10)
+            } else {
+                cleanPrevHistory
+            }
+            state.copy(
+                selectedProduct = product,
+                currentPage = AppPage.PRODUCT_DETAIL,
+                pageHistory = newHistory,
+                isCartSheetOpen = false
+            )
+        }
+    }
+
+    fun closeProductDetail() {
+        _uiState.update { state ->
+            if (state.currentPage == AppPage.PRODUCT_DETAIL) {
+                val target = state.pageHistory.lastOrNull() ?: AppPage.SHOP
+                savedStateHandle?.set(KEY_SAVED_PAGE, target.name)
+                state.copy(
+                    selectedProduct = null,
+                    currentPage = target,
+                    pageHistory = state.pageHistory.dropLast(1)
+                )
+            } else {
+                state.copy(selectedProduct = null)
+            }
+        }
+    }
 
     fun openQuoteDialog(product: Product) {
         if (_uiState.value.isGuestMode) {
-            _uiState.update { it.copy(selectedProduct = null) }
             requestSignInPrompt("Sign in with Google to request bulk or office pricing.")
             return
         }
         _uiState.update {
             it.copy(
                 quoteProduct = product,
-                returnProductAfterQuote = it.selectedProduct,
-                selectedProduct = null
+                returnProductAfterQuote = it.selectedProduct
             )
         }
     }
@@ -537,7 +567,7 @@ class StoreViewModel(
     fun closeQuoteDialog() = _uiState.update {
         it.copy(
             quoteProduct = null,
-            selectedProduct = it.returnProductAfterQuote,
+            selectedProduct = it.selectedProduct ?: it.returnProductAfterQuote,
             returnProductAfterQuote = null
         )
     }
@@ -630,9 +660,6 @@ class StoreViewModel(
         val exists = currentQty > 0L
         viewModelScope.launch {
             repository.setCartQuantity(currentUserId, product, currentQty + 1L, exists)
-                .onSuccess {
-                    if (!exists) showToast("Added ${product.name} to cart")
-                }
                 .onFailure { showToast(it.localizedMessage ?: "Failed to update cart") }
         }
     }
@@ -756,6 +783,7 @@ class StoreViewModel(
     }
 
     fun toggleScreenShield(enabled: Boolean) {
+        if (!BuildConfig.DEBUG) return
         val current = _uiState.value.userProfile ?: return
         viewModelScope.launch {
             repository.updateSecuritySettings(

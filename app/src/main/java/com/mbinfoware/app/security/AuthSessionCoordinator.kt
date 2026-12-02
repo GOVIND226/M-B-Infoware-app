@@ -61,7 +61,8 @@ data class AuthFlowUiState(
     val errorMessage: String? = null,
     val isNetworkError: Boolean = false,
     val activeUserId: String? = null,
-    val isGuestBrowsing: Boolean = false
+    val isGuestBrowsing: Boolean = false,
+    val sessionGeneration: Int = 0
 )
 
 /**
@@ -264,7 +265,8 @@ class AuthFlowController(
                 isGuestBrowsing = true,
                 sessionNotice = null,
                 errorMessage = null,
-                isNetworkError = false
+                isNetworkError = false,
+                sessionGeneration = it.sessionGeneration + 1
             )
         }
     }
@@ -307,7 +309,8 @@ class AuthFlowController(
                 isGuestBrowsing = false,
                 sessionNotice = null,
                 errorMessage = null,
-                isNetworkError = false
+                isNetworkError = false,
+                sessionGeneration = it.sessionGeneration + 1
             )
         }
     }
@@ -345,7 +348,8 @@ class AuthFlowController(
                 canNavigateBackToWelcome = true,
                 sessionNotice = SIGNED_OUT_NOTICE,
                 errorMessage = null,
-                isNetworkError = false
+                isNetworkError = false,
+                sessionGeneration = it.sessionGeneration + 1
             )
         }
     }
@@ -371,7 +375,8 @@ class AuthFlowController(
                     canNavigateBackToWelcome = true,
                     sessionNotice = SESSION_EXPIRED_NOTICE,
                     errorMessage = null,
-                    isNetworkError = false
+                    isNetworkError = false,
+                    sessionGeneration = current.sessionGeneration + 1
                 )
             } else if (userId != current.activeUserId || current.isGuestBrowsing) {
                 signInInFlight.set(false)
@@ -381,7 +386,8 @@ class AuthFlowController(
                     isAuthInProgress = false,
                     sessionNotice = null,
                     errorMessage = null,
-                    isNetworkError = false
+                    isNetworkError = false,
+                    sessionGeneration = current.sessionGeneration + 1
                 )
             } else {
                 current

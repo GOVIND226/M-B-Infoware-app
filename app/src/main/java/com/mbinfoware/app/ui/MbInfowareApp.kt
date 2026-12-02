@@ -11,6 +11,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -57,6 +58,7 @@ import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -123,7 +125,7 @@ import com.mbinfoware.app.ui.screens.HomeScreen
 import com.mbinfoware.app.ui.screens.OrderConfirmationScreen
 import com.mbinfoware.app.ui.screens.OrderTrackingScreen
 import com.mbinfoware.app.ui.screens.PrivacyPolicyScreen
-import com.mbinfoware.app.ui.screens.ProductDetailDialog
+import com.mbinfoware.app.ui.screens.ProductDetailScreen
 import com.mbinfoware.app.ui.screens.ProfileManagementScreen
 import com.mbinfoware.app.ui.screens.QuoteRequestDialog
 import com.mbinfoware.app.ui.screens.SecurityCenterScreen
@@ -397,10 +399,11 @@ fun MbInfowareRoot(
                 } else {
                     (authState.activeUserId ?: Firebase.auth.currentUser?.uid).orEmpty()
                 }
-                val sessionKey = activeUid.ifBlank { "guest" }
+                val sessionKey = "${activeUid.ifBlank { "guest" }}_gen${authState.sessionGeneration}"
                 key(sessionKey) {
                     StoreHost(
                         currentUserId = activeUid,
+                        sessionInstanceKey = sessionKey,
                         authState = authState,
                         authController = authController,
                         requestedTargetPage = requestedTargetPage,
@@ -433,6 +436,7 @@ fun MbInfowareRoot(
 @Composable
 private fun StoreHost(
     currentUserId: String,
+    sessionInstanceKey: String,
     authState: AuthFlowUiState,
     authController: AuthFlowController,
     requestedTargetPage: AppPage? = null,
@@ -447,22 +451,15 @@ private fun StoreHost(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val application = remember(context) { context.applicationContext as Application }
-    val sessionKey = currentUserId.ifBlank { "guest" }
 
     val viewModel: StoreViewModel = viewModel(
-        key = "store_$sessionKey",
+        key = "store_$sessionInstanceKey",
         factory = viewModelFactory {
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY]) { "APPLICATION_KEY missing" }
                 val savedState = createSavedStateHandle()
-                val databaseId = app.getString(R.string.firestore_database_id)
-                val db = if (databaseId.isNotBlank() && databaseId != "(default)") {
-                    FirebaseFirestore.getInstance(databaseId)
-                } else {
-                    FirebaseFirestore.getInstance()
-                }
                 StoreViewModel(
-                    repository = FirestoreStoreRepository(db),
+                    repository = FirestoreStoreRepository(app),
                     currentUserId = currentUserId,
                     savedStateHandle = savedState
                 )
@@ -488,11 +485,11 @@ private fun StoreHost(
     }
 
     val remoteConfigViewModel: RemoteConfigViewModel = viewModel(
-        key = "remote_config_$sessionKey",
+        key = "remote_config_$sessionInstanceKey",
         factory = remember(application) { RemoteConfigViewModel.factory(application) }
     )
 
-    DisposableEffect(remoteConfigViewModel, sessionKey) {
+    DisposableEffect(remoteConfigViewModel, sessionInstanceKey) {
         remoteConfigViewModel.startSession(isInitiallyOffline = !isDeviceOnline(context))
         onDispose {
             remoteConfigViewModel.stopSession()
@@ -560,8 +557,12 @@ private fun StoreHost(
     LaunchedEffect(state.snackbarMessage) {
         val msg = state.snackbarMessage
         if (msg != null) {
-            snackbarHostState.showSnackbar(msg)
+            snackbarHostState.currentSnackbarData?.dismiss()
             viewModel.clearSnackbar()
+            snackbarHostState.showSnackbar(
+                message = msg,
+                duration = SnackbarDuration.Short
+            )
         }
     }
 
@@ -689,6 +690,14 @@ private fun StoreHost(
         val isTopLevelTab = state.currentPage in navTabs.map { it.page }
         val showTopHeader = isTopLevelTab
         val showFloatingCart = state.cartCount > 0 && state.currentPage in listOf(AppPage.HOME, AppPage.SHOP, AppPage.ORDERS)
+        val hasBottomActionOverlay = showFloatingCart ||
+            state.currentPage == AppPage.PRODUCT_DETAIL ||
+            state.currentPage == AppPage.CHECKOUT
+        val snackbarBottomOffset by animateDpAsState(
+            targetValue = if (hasBottomActionOverlay) 88.dp else 0.dp,
+            animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+            label = "snackbar_bottom_offset"
+        )
 
         BackHandler(
             enabled = state.currentPage != AppPage.HOME ||
@@ -726,7 +735,12 @@ private fun StoreHost(
 
                     Scaffold(
                         containerColor = palette.background,
-                        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+                        snackbarHost = {
+                            SnackbarHost(
+                                hostState = snackbarHostState,
+                                modifier = Modifier.padding(bottom = snackbarBottomOffset)
+                            )
+                        },
                         topBar = {
                             if (showTopHeader) {
                                 BlinkitStyleTopHeader(
@@ -859,6 +873,45 @@ private fun StoreHost(
                                             onToggleWishlist = { viewModel.toggleWishlist(it) },
                                             wishlistEnabled = featureFlags.wishlistEnabled
                                         )
+
+                                        AppPage.PRODUCT_DETAIL -> {
+                                            val selected = state.selectedProduct
+                                            val liveProduct = remember(selected, state.products) {
+                                                selected?.let { sel ->
+                                                    state.products.firstOrNull { it.id == sel.id } ?: sel
+                                                }
+                                            }
+                                            if (liveProduct != null) {
+                                                ProductDetailScreen(
+                                                    product = liveProduct,
+                                                    quantityInCart = state.cartQuantityFor(liveProduct.id),
+                                                    totalCartCount = state.cartCount,
+                                                    isWishlisted = liveProduct.id in state.wishlistIds,
+                                                    wishlistEnabled = featureFlags.wishlistEnabled,
+                                                    currentUserId = currentUserId,
+                                                    reviews = state.selectedProductReviews,
+                                                    isLoadingReviews = state.isLoadingReviews,
+                                                    isBusy = state.isBusy,
+                                                    serviceAreaConfig = state.serviceAreaConfig,
+                                                    onBack = { viewModel.closeProductDetail() },
+                                                    onIncrement = { viewModel.incrementCart(liveProduct) },
+                                                    onDecrement = { viewModel.decrementCart(liveProduct.id) },
+                                                    onOpenCart = { viewModel.setCartSheetOpen(true) },
+                                                    onToggleWishlist = { viewModel.toggleWishlist(liveProduct.id) },
+                                                    onRequestQuote = { viewModel.openQuoteDialog(liveProduct) },
+                                                    onSubmitReview = { rating, comment ->
+                                                        viewModel.submitProductReview(liveProduct, rating, comment)
+                                                    },
+                                                    onDeleteReview = { viewModel.deleteProductReview(liveProduct.id) },
+                                                    quoteRequestsEnabled = featureFlags.quoteRequestsEnabled,
+                                                    productReviewsEnabled = featureFlags.productReviewsEnabled
+                                                )
+                                            } else {
+                                                LaunchedEffect(Unit) {
+                                                    viewModel.navigateTo(AppPage.SHOP, isBottomTab = true)
+                                                }
+                                            }
+                                        }
 
                                         AppPage.ORDERS -> OrderTrackingScreen(
                                             state = state,
@@ -1056,28 +1109,6 @@ private fun StoreHost(
                     }
                 },
                 onDismiss = { viewModel.setAddressSheetOpen(false) }
-            )
-        }
-
-        state.selectedProduct?.let { product ->
-            ProductDetailDialog(
-                product = product,
-                quantityInCart = state.cartQuantityFor(product.id),
-                isWishlisted = product.id in state.wishlistIds,
-                wishlistEnabled = featureFlags.wishlistEnabled,
-                currentUserId = currentUserId,
-                reviews = state.selectedProductReviews,
-                isLoadingReviews = state.isLoadingReviews,
-                isBusy = state.isBusy,
-                onDismiss = { viewModel.closeProductDetail() },
-                onIncrement = { viewModel.incrementCart(product) },
-                onDecrement = { viewModel.decrementCart(product.id) },
-                onToggleWishlist = { viewModel.toggleWishlist(product.id) },
-                onRequestQuote = { viewModel.openQuoteDialog(product) },
-                onSubmitReview = { rating, comment -> viewModel.submitProductReview(product, rating, comment) },
-                onDeleteReview = { viewModel.deleteProductReview(product.id) },
-                quoteRequestsEnabled = featureFlags.quoteRequestsEnabled,
-                productReviewsEnabled = featureFlags.productReviewsEnabled
             )
         }
 

@@ -171,11 +171,39 @@ test("03. Products: verified admin writes valid products; price > mrp or invalid
   await assertFails(adminDb.collection("products").doc("bad_mrp").set(makeProduct({ price: 20000, mrp: 15000 })));
   await assertFails(adminDb.collection("products").doc("bad_cat").set(makeProduct({ category: "Smartphones" })));
   await assertFails(adminDb.collection("products").doc("neg_stock").set(makeProduct({ stock: -1 })));
+  // Insecure http:// URL in multi-photo gallery MUST be rejected
+  await assertFails(
+    adminDb.collection("products").doc("bad_gallery").set(
+      makeProduct({
+        imageUrls: ["https://firebasestorage.googleapis.com/v0/b/mb/o/front.webp", "http://insecure.example.com/side.jpg"],
+      })
+    )
+  );
 
-  await assertSucceeds(adminDb.collection("products").doc("canon_g3000").set(makeProduct()));
+  await assertSucceeds(
+    adminDb.collection("products").doc("canon_g3000").set(
+      makeProduct({
+        brand: "Canon",
+        longDescription: "Full multi-paragraph overview added from MB Infoware Admin App.",
+        imageUrl: "https://firebasestorage.googleapis.com/v0/b/mb/o/canon_front.webp",
+        imageUrls: [
+          "https://firebasestorage.googleapis.com/v0/b/mb/o/canon_front.webp",
+          "https://firebasestorage.googleapis.com/v0/b/mb/o/canon_tanks.webp",
+          "https://firebasestorage.googleapis.com/v0/b/mb/o/canon_ports.webp",
+        ],
+        technicalSpecs: ["Brand: Canon", "Resolution: 4800 x 1200 dpi"],
+        inTheBox: ["Canon PIXMA G3000 Printer", "4x GI-790 Ink Bottles"],
+        warrantySummary: "1 Year Official Canon India Onsite Warranty",
+      })
+    )
+  );
   await assertSucceeds(
     adminDb.collection("products").doc("canon_g3000").update({
       stock: 10,
+      imageUrls: [
+        "https://firebasestorage.googleapis.com/v0/b/mb/o/canon_front_v2.webp",
+        "https://firebasestorage.googleapis.com/v0/b/mb/o/canon_box.webp",
+      ],
       updatedAt: pastTime(1000),
     })
   );

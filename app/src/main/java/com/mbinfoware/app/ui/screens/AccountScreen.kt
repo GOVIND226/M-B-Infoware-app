@@ -290,7 +290,7 @@ fun AccountScreen(
                             ) {
                                 Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(8.dp))
-                                Text("Privacy & Login Activity", fontWeight = FontWeight.Bold)
+                                Text("Account & Data Privacy", fontWeight = FontWeight.Bold)
                             }
                         }
                     }

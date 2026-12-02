@@ -407,6 +407,7 @@ fun AiChatBottomSheet(
                     ChatMessageBubble(
                         message = msg,
                         matchedProducts = matchedProducts,
+                        cartQuantityFor = { productId -> state.cartQuantityFor(productId) },
                         onOpenProduct = onOpenProduct,
                         onAddToCart = onAddToCart,
                         onReportMessage = { reportingMessage = msg }
@@ -594,6 +595,7 @@ fun AiChatBottomSheet(
 private fun ChatMessageBubble(
     message: AiChatMessage,
     matchedProducts: List<Product>,
+    cartQuantityFor: (String) -> Long,
     onOpenProduct: (Product) -> Unit,
     onAddToCart: (Product) -> Unit,
     onReportMessage: () -> Unit
@@ -684,7 +686,7 @@ private fun ChatMessageBubble(
                     ) {
                         ProductCatalogImage(
                             imageKey = product.imageKey,
-                            imageUrl = product.imageUrl,
+                            imageUrl = product.primaryImageUrl,
                             contentDescription = product.name,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier
@@ -707,22 +709,26 @@ private fun ChatMessageBubble(
                                 color = BrandBlue
                             )
                         }
+                        val qtyInCart = cartQuantityFor(product.id)
                         Spacer(modifier = Modifier.width(6.dp))
                         Button(
                             onClick = { onAddToCart(product) },
                             enabled = product.stock > 0,
                             shape = RoundedCornerShape(10.dp),
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = ActionGreenSoft,
-                                contentColor = ActionGreen
+                                containerColor = if (qtyInCart > 0L) ActionGreen else ActionGreenSoft,
+                                contentColor = if (qtyInCart > 0L) SurfaceWhite else ActionGreen
                             ),
-                            border = BorderStroke(1.dp, ActionGreenBorder),
+                            border = BorderStroke(1.dp, if (qtyInCart > 0L) ActionGreen else ActionGreenBorder),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                             modifier = Modifier.height(48.dp)
                         ) {
                             Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(2.dp))
-                            Text("Add", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold))
+                            Text(
+                                text = if (qtyInCart > 0L) "In Cart ($qtyInCart)" else "Add",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold)
+                            )
                         }
                     }
                 }

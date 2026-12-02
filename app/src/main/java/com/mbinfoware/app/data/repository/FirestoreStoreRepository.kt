@@ -64,6 +64,7 @@ data class ProductSearchSnapshot(
 )
 
 open class FirestoreStoreRepository private constructor(
+    private val dbProvider: (() -> FirebaseFirestore)?,
     private val dbOverride: FirebaseFirestore?,
     private val authOverride: FirebaseAuth?,
     private val writeTimeoutMs: Long,
@@ -73,9 +74,10 @@ open class FirestoreStoreRepository private constructor(
         db: FirebaseFirestore,
         auth: FirebaseAuth = Firebase.auth,
         writeTimeoutMs: Long = DEFAULT_WRITE_TIMEOUT_MS
-    ) : this(dbOverride = db, authOverride = auth, writeTimeoutMs = writeTimeoutMs, isTestDouble = false)
+    ) : this(dbProvider = null, dbOverride = db, authOverride = auth, writeTimeoutMs = writeTimeoutMs, isTestDouble = false)
 
     internal constructor() : this(
+        dbProvider = null,
         dbOverride = null,
         authOverride = null,
         writeTimeoutMs = DEFAULT_WRITE_TIMEOUT_MS,
@@ -83,19 +85,25 @@ open class FirestoreStoreRepository private constructor(
     )
 
     private val db: FirebaseFirestore
-        get() = checkNotNull(dbOverride) { "Firestore instance not provided in test repository" }
+        get() = dbProvider?.invoke() ?: checkNotNull(dbOverride) { "Firestore instance not provided in test repository" }
 
     private val auth: FirebaseAuth
         get() = authOverride ?: Firebase.auth
+
     constructor(context: Context) : this(
-        db = kotlin.run {
-            val databaseId = context.applicationContext.getString(R.string.firestore_database_id)
+        dbProvider = {
+            val appContext = context.applicationContext
+            val databaseId = appContext.getString(R.string.firestore_database_id)
             if (databaseId.isNotBlank() && databaseId != "(default)") {
                 FirebaseFirestore.getInstance(databaseId)
             } else {
                 FirebaseFirestore.getInstance()
             }
-        }
+        },
+        dbOverride = null,
+        authOverride = Firebase.auth,
+        writeTimeoutMs = DEFAULT_WRITE_TIMEOUT_MS,
+        isTestDouble = false
     )
 
     private fun requireUserId(): String {
@@ -1039,31 +1047,34 @@ open class FirestoreStoreRepository private constructor(
                     val safeMrp = maxOf(product.mrp, safePrice)
                     db.runTransaction { tx ->
                         val existingSnap = tx.get(docRef)
+                        val primaryImg = product.primaryImageUrl
                         if (existingSnap.exists()) {
-                            tx.update(
-                                docRef,
-                                mapOf(
-                                    "quantity" to clampedQty,
-                                    "price" to safePrice,
-                                    "mrp" to safeMrp,
-                                    "updatedAt" to FieldValue.serverTimestamp()
-                                )
+                            val updateMap = mutableMapOf<String, Any>(
+                                "quantity" to clampedQty,
+                                "price" to safePrice,
+                                "mrp" to safeMrp,
+                                "updatedAt" to FieldValue.serverTimestamp()
                             )
+                            if (primaryImg.isNotBlank()) {
+                                updateMap["imageUrl"] = primaryImg
+                            }
+                            tx.update(docRef, updateMap)
                         } else {
-                            tx.set(
-                                docRef,
-                                mapOf(
-                                    "productId" to product.id,
-                                    "productName" to product.name.trim().take(120).ifBlank { "Product" },
-                                    "category" to product.category.trim().take(40).ifBlank { "Printers" },
-                                    "imageKey" to product.imageKey.trim().take(60).ifBlank { "canon_printer" },
-                                    "price" to safePrice,
-                                    "mrp" to safeMrp,
-                                    "quantity" to clampedQty,
-                                    "createdAt" to FieldValue.serverTimestamp(),
-                                    "updatedAt" to FieldValue.serverTimestamp()
-                                )
+                            val createMap = mutableMapOf<String, Any>(
+                                "productId" to product.id,
+                                "productName" to product.name.trim().take(120).ifBlank { "Product" },
+                                "category" to product.category.trim().take(40).ifBlank { "Printers" },
+                                "imageKey" to product.imageKey.trim().take(60).ifBlank { "canon_printer" },
+                                "price" to safePrice,
+                                "mrp" to safeMrp,
+                                "quantity" to clampedQty,
+                                "createdAt" to FieldValue.serverTimestamp(),
+                                "updatedAt" to FieldValue.serverTimestamp()
                             )
+                            if (primaryImg.isNotBlank()) {
+                                createMap["imageUrl"] = primaryImg
+                            }
+                            tx.set(docRef, createMap)
                         }
                         null
                     }.await()
@@ -1789,13 +1800,14 @@ open class FirestoreStoreRepository private constructor(
                 if (!existing.isEmpty) return@withBoundedNetworkWrite
                 val batch = db.batch()
                 DefaultCatalogSeeds.products.forEach { p ->
-                    val tokens = buildProductSearchTokens(p.name, p.sku, p.category, p.shortSpec)
+                    val tokens = buildProductSearchTokens(p.name, p.sku, p.category, p.shortSpec, p.brand)
                     val docRef = db.collection("products").document(p.id)
                     batch.set(
                         docRef,
                         mapOf(
                             "name" to p.name,
                             "nameLower" to p.name.lowercase(Locale.ROOT),
+                            "brand" to p.brand,
                             "sku" to p.sku,
                             "category" to p.category,
                             "price" to p.price,
@@ -1804,12 +1816,19 @@ open class FirestoreStoreRepository private constructor(
                             "shortSpec" to p.shortSpec,
                             "dispatchLabel" to p.dispatchLabel,
                             "description" to p.description,
+                            "longDescription" to p.longDescription,
                             "imageKey" to p.imageKey,
+                            "imageUrls" to p.imageUrls.take(8),
+                            "galleryImageKeys" to p.galleryImageKeys.take(8),
+                            "hsnCode" to p.hsnCode,
                             "featured" to p.featured,
                             "active" to p.active,
                             "rating" to p.rating,
                             "reviewCount" to p.reviewCount,
-                            "specs" to p.specs.take(12),
+                            "specs" to p.specs.take(20),
+                            "technicalSpecs" to p.technicalSpecs.take(24),
+                            "inTheBox" to p.inTheBox.take(12),
+                            "warrantySummary" to p.warrantySummary.take(300),
                             "searchTokens" to tokens.take(30),
                             "createdAt" to FieldValue.serverTimestamp(),
                             "updatedAt" to FieldValue.serverTimestamp()

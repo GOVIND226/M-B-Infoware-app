@@ -547,6 +547,12 @@ object AiContextBuilder {
             if (product.specs.isNotEmpty()) {
                 appendLine("  Specs: ${product.specs.joinToString("; ")}")
             }
+            if (product.technicalSpecs.isNotEmpty()) {
+                appendLine("  Technical: ${product.technicalSpecs.take(6).joinToString("; ")}")
+            }
+            if (product.inTheBox.isNotEmpty()) {
+                appendLine("  In Box: ${product.inTheBox.take(5).joinToString("; ")}")
+            }
             if (product.description.isNotBlank()) {
                 appendLine("  Details: ${product.description.take(150)}")
             }

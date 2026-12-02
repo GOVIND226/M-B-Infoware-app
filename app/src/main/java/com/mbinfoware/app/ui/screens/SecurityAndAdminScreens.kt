@@ -18,15 +18,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DeleteForever
-import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.ScreenshotMonitor
 import androidx.compose.material3.ButtonDefaults
@@ -50,10 +47,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.mbinfoware.app.BuildConfig
 import com.mbinfoware.app.data.model.AppPage
 import com.mbinfoware.app.data.model.BusinessInfo
-import com.mbinfoware.app.data.model.SecurityAuditLog
-import com.mbinfoware.app.data.model.formatTimestamp
 import com.mbinfoware.app.ui.theme.ActionGreen
 import com.mbinfoware.app.ui.theme.ActionGreenSoft
 import com.mbinfoware.app.ui.theme.BorderHairline
@@ -64,7 +60,6 @@ import com.mbinfoware.app.ui.theme.CanvasBg
 import com.mbinfoware.app.ui.theme.DangerBorder
 import com.mbinfoware.app.ui.theme.DangerRed
 import com.mbinfoware.app.ui.theme.DangerSoft
-import com.mbinfoware.app.ui.theme.InkMuted
 import com.mbinfoware.app.ui.theme.InkPrimary
 import com.mbinfoware.app.ui.theme.InkSecondary
 import com.mbinfoware.app.ui.theme.SurfaceWhite
@@ -98,7 +93,7 @@ fun SecurityCenterScreen(
                     }
                     Column {
                         Text(
-                            text = "Privacy & Login Activity",
+                            text = "Account & Data Privacy",
                             style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
                             color = InkPrimary
                         )
@@ -147,7 +142,7 @@ fun SecurityCenterScreen(
                             )
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
-                                text = "Signing out clears cached personal data from this device.",
+                                text = "Screenshots and screen recordings are blocked in the app to keep your GST invoices and personal details private. Signing out clears cached personal data from this device.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = InkSecondary
                             )
@@ -156,44 +151,46 @@ fun SecurityCenterScreen(
                 }
             }
 
-            item {
-                Card(
-                    shape = RoundedCornerShape(22.dp),
-                    colors = CardDefaults.cardColors(containerColor = SurfaceWhite),
-                    border = BorderStroke(1.dp, BorderHairline),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier.padding(20.dp),
-                        verticalAlignment = Alignment.CenterVertically
+            if (BuildConfig.DEBUG) {
+                item {
+                    Card(
+                        shape = RoundedCornerShape(22.dp),
+                        colors = CardDefaults.cardColors(containerColor = SurfaceWhite),
+                        border = BorderStroke(1.dp, BorderHairline),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = BrandBlueSoft,
-                            modifier = Modifier.size(46.dp)
+                        Row(
+                            modifier = Modifier.padding(20.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(Icons.Filled.ScreenshotMonitor, contentDescription = null, tint = BrandBlue, modifier = Modifier.size(22.dp))
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = BrandBlueSoft,
+                                modifier = Modifier.size(46.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(Icons.Filled.ScreenshotMonitor, contentDescription = null, tint = BrandBlue, modifier = Modifier.size(22.dp))
+                                }
                             }
-                        }
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Block Screenshots",
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                color = InkPrimary
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Block Screenshots (Debug Only)",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = InkPrimary
+                                )
+                                Text(
+                                    text = "Testing toggle — removed and permanently locked ON in release builds",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = InkSecondary
+                                )
+                            }
+                            Switch(
+                                checked = shieldOn,
+                                onCheckedChange = onToggleScreenShield,
+                                modifier = Modifier.testTag("toggle_screen_shield")
                             )
-                            Text(
-                                text = "Keep your bills and details private from screen capture",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = InkSecondary
-                            )
                         }
-                        Switch(
-                            checked = shieldOn,
-                            onCheckedChange = onToggleScreenShield,
-                            modifier = Modifier.testTag("toggle_screen_shield")
-                        )
                     }
                 }
             }
@@ -257,40 +254,6 @@ fun SecurityCenterScreen(
                     }
                 }
             }
-
-            item {
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
-                    Icon(Icons.Filled.History, contentDescription = null, tint = BrandBlue, modifier = Modifier.size(19.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "Recent Account Activity",
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                        color = InkPrimary
-                    )
-                }
-            }
-
-            if (state.securityLogs.isEmpty()) {
-                item {
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = SurfaceWhite,
-                        border = BorderStroke(1.dp, BorderHairline),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = "No recent account events yet.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = InkSecondary,
-                            modifier = Modifier.padding(18.dp)
-                        )
-                    }
-                }
-            } else {
-                items(state.securityLogs.take(20), key = { it.id }) { log ->
-                    AuditLogRow(log)
-                }
-            }
         }
     }
 
@@ -303,51 +266,5 @@ fun SecurityCenterScreen(
                 onDeleteAccount()
             }
         )
-    }
-}
-
-@Composable
-private fun AuditLogRow(log: SecurityAuditLog) {
-    val badgeColor = when (log.status) {
-        "SUCCESS" -> ActionGreen
-        "BLOCKED" -> DangerRed
-        else -> BrandBlue
-    }
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = SurfaceWhite,
-        border = BorderStroke(1.dp, BorderHairline),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = badgeColor, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = log.eventType.replace("_", " "),
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                        color = InkPrimary
-                    )
-                }
-                Text(
-                    text = log.status,
-                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                    color = badgeColor
-                )
-            }
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(text = log.details, style = MaterialTheme.typography.bodySmall, color = InkSecondary)
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = "${log.deviceInfo} • ${formatTimestamp(log.createdAt)}",
-                style = MaterialTheme.typography.labelSmall,
-                color = InkMuted
-            )
-        }
     }
 }
