@@ -5,7 +5,6 @@ Native Android application (Kotlin + Jetpack Compose) for **M B Infoware**, Sure
 ## Key Features
 
 - **Animated Launch & Mandatory Sign-In Gate**: Multi-stage animated launch screen followed by a mandatory Google Sign-In gate (Jetpack Credential Manager) and first-time account setup before exposing the storefront catalog.
-- **Live Camera Face Login (`CameraX` + `ML Kit` + `Android Keystore`)**: Front-camera on-device facial landmark geometry and liveness scanning. Facial geometry templates are encrypted locally using hardware-backed Android Keystore (AES-256-GCM)—raw photographs never leave the device—with Android `BiometricPrompt` fallback.
 - **Real-Time Cloud Database (Firebase Firestore)**: Live synchronized product catalog, shopping cart, saved addresses, wishlists, atomic order placement with GST tax invoices, printer service tickets, custom bulk quotes, and contact inquiries.
 - **Zero-Trust Security & RBAC**:
   - Strict Firestore security rules enforcing per-user data isolation, schema validation, immutable audit logs, and verified administrator RBAC.
