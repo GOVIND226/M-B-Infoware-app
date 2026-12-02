@@ -1,11 +1,19 @@
 {
-  "firestore": [
-    {
-      "database": "ai-studio-android-mbinfowa-7f899f18-3333-448d-a8cf-5f2656ca49d0",
-      "rules": "firestore.rules",
-      "indexes": "firestore.indexes.json"
+  "auth": {
+    "providers": {
+      "emailPassword": true,
+      "googleSignIn": {
+        "oAuthBrandDisplayName": "M B Infoware",
+        "supportEmail": "patadiagovind07@gmail.com"
+      }
     }
-  ],
+  },
+  "firestore": {
+    "database": "(default)",
+    "location": "asia-south1",
+    "rules": "firestore.rules",
+    "indexes": "firestore.indexes.json"
+  },
   "storage": {
     "rules": "storage.rules"
   },

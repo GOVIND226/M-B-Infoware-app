@@ -39,9 +39,9 @@ object BusinessInfo {
         get() = GSTIN_REGEX.matches(GSTIN.trim().uppercase(Locale.ROOT))
 
     const val MAPS_QUERY = "M B Infoware, Mega Mall, Milan Cinema Road, Surendranagar, Gujarat 363002"
-    const val PRIVACY_POLICY_URL = "https://gen-lang-client-0119804476.web.app/privacy-policy.html"
-    const val TERMS_URL = "https://gen-lang-client-0119804476.web.app/terms.html"
-    const val DELETE_ACCOUNT_WEB_URL = "https://gen-lang-client-0119804476.web.app/delete-account.html"
+    const val PRIVACY_POLICY_URL = "https://mb-infoware-store.web.app/privacy-policy.html"
+    const val TERMS_URL = "https://mb-infoware-store.web.app/terms.html"
+    const val DELETE_ACCOUNT_WEB_URL = "https://mb-infoware-store.web.app/delete-account.html"
 
     fun defaultHsnForCategory(category: String): String = when {
         category.equals("Printers", ignoreCase = true) -> "8443"
