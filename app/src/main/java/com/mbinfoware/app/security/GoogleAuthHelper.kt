@@ -24,6 +24,7 @@ import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.messaging.FirebaseMessaging
 import com.mbinfoware.app.R
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
@@ -219,6 +220,9 @@ fun signOutSafely(
                 beforeClearPersistence()
             } catch (_: Exception) {
             }
+            if (context != null) {
+                removeCurrentDeviceFcmTokenBestEffort(context.applicationContext)
+            }
             try {
                 credentialManager.clearCredentialState(ClearCredentialStateRequest())
             } catch (_: Exception) {
@@ -231,6 +235,26 @@ fun signOutSafely(
                 onSignOutComplete()
             }
         }
+    }
+}
+
+@Suppress("DEPRECATION")
+private suspend fun removeCurrentDeviceFcmTokenBestEffort(appContext: Context) {
+    val uid = runCatching { Firebase.auth.currentUser?.uid }.getOrNull().orEmpty()
+    if (uid.isBlank()) return
+    runCatching {
+        val token = FirebaseMessaging.getInstance().token.await()
+        if (token.length >= 20) {
+            val dbId = appContext.getString(R.string.firestore_database_id)
+            val firestore = if (dbId.isNotBlank() && dbId != "(default)") {
+                FirebaseFirestore.getInstance(dbId)
+            } else {
+                FirebaseFirestore.getInstance()
+            }
+            val tokenId = "tok_${SecurityVault.sha256Hex(token).take(24)}"
+            firestore.collection("users").document(uid).collection("fcm_tokens").document(tokenId).delete().await()
+        }
+        FirebaseMessaging.getInstance().deleteToken().await()
     }
 }
 

@@ -189,8 +189,10 @@ fun BlinkitStyleTopHeader(
     val context = LocalContext.current
     val palette = LocalStorefrontThemePalette.current
     val activeAddress = state.primaryAddress
+    val detected = state.detectedLocation
     val addressText = when {
         activeAddress != null -> "${activeAddress.label} • ${activeAddress.city}"
+        detected != null -> "Location • ${detected.shortLabel}"
         state.isGuestMode -> "Surendranagar (Guest)"
         else -> "Surendranagar"
     }

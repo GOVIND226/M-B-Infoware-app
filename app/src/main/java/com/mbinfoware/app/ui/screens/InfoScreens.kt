@@ -75,9 +75,9 @@ import com.mbinfoware.app.ui.viewmodel.StoreUiState
 fun AboutScreen(onBack: () -> Unit) {
     val milestones = listOf(
         "1995" to "Started M B Infoware in Surendranagar as a trusted computer and printer shop.",
-        "2008" to "Opened our certified multi-brand printer repair workshop for homes, banks, and offices.",
+        "2008" to "Expanded B2B printer, OEM toner, and IT supplies distribution for offices, banks, and schools.",
         "2018" to "Moved to our flagship Mega Mall showroom (Shops 55–58) with full OEM toner & hardware stock.",
-        "2026" to "Launched our mobile app for quick ordering, repair booking, and instant AI store support."
+        "2026" to "Launched our mobile app for hyperlocal Surendranagar ordering, B2B bulk quotes, and AI store support."
     )
 
     Box(modifier = Modifier.fillMaxSize().background(CanvasBg), contentAlignment = Alignment.TopCenter) {
@@ -111,7 +111,7 @@ fun AboutScreen(onBack: () -> Unit) {
                             color = BrandBlue
                         )
                         Text(
-                            "For over 30 years, M B Infoware has been Surendranagar's trusted store for genuine printers, laptop chargers, original toners, and dependable printer service.",
+                            "For over 30 years, M B Infoware has been Surendranagar's trusted store for genuine printers, laptop chargers, original toners, and B2B office hardware.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = InkSecondary
                         )
@@ -361,8 +361,8 @@ fun FaqScreen(onBack: () -> Unit) {
 fun PrivacyPolicyScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     val sections = listOf(
-        "1. Data We Collect" to "When you sign in with Google or place an order, M B Infoware collects your name, Google email address, Firebase User ID, phone number, delivery address, cart items, Cash-on-Delivery orders, printer repair tickets, quote requests, and AI Store Assistant messages. We do NOT collect GPS location, camera photos, biometric templates, or advertising IDs.",
-        "2. How Your Data Is Used & AI Processing" to "Your data is used strictly to deliver products, schedule printer repairs, respond to bulk quotes, issue GST-inclusive bills, and power our in-app AI Store Assistant. When you ask the AI Assistant about orders, cart items, or repairs, relevant context from your account is securely processed via Google Firebase AI Logic (Gemini). We never sell or share customer data with advertisers.",
+        "1. Data We Collect" to "When you sign in with Google or place an order, M B Infoware collects your name, Google email address, Firebase User ID, phone number, delivery address, cart items, Cash-on-Delivery orders, bulk quote requests, FCM push notification tokens, and AI Store Assistant messages. When you grant optional foreground Location permission, your approximate/precise location is used strictly to pre-fill your fallback delivery address and check local Surendranagar pincode serviceability—we never track location in the background, nor do we collect camera photos, biometric templates, or advertising IDs.",
+        "2. How Your Data Is Used & AI Processing" to "Your data is used strictly to deliver products, respond to bulk quotes, issue GST-inclusive bills, and power our in-app AI Store Assistant. When you ask the AI Assistant about orders, cart items, or bulk quotes, relevant context from your account is securely processed via Google Firebase AI Logic (Gemini). We never sell or share customer data with advertisers.",
         "3. Security & Storage" to "Data is encrypted in transit over HTTPS/TLS and stored in Google Cloud Firestore with per-user access isolation. Signing out clears your local device cache.",
         "4. Account & Data Deletion" to "You can permanently delete your account and personal data anytime in Account -> Manage Profile -> Delete Account & Data (or via our web deletion request page). Your profile, addresses, cart, wishlist, and AI chat history are erased immediately. Completed tax invoice records required under Indian GST law (72-month retention) have your account link anonymized.",
         "5. Contact & Grievance Officer" to "${BusinessInfo.NAME}, ${BusinessInfo.ADDRESS_FULL}. Email: ${BusinessInfo.EMAIL} • Phone: ${BusinessInfo.PHONE_DISPLAY}."
@@ -385,7 +385,7 @@ fun TermsOfServiceScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     val sections = listOf(
         "1. GST-Inclusive Pricing & Delivery Fees" to "All product prices displayed in the M B Infoware app are in Indian Rupees (₹) and already include 18% GST (9% CGST + 9% SGST). Orders with taxable value ≥ ₹5,000 receive FREE delivery; smaller orders include a ₹149 delivery fee. Payment is Cash on Delivery.",
-        "2. Express Surendranagar Dispatch & Courier" to "Express 25–30 minute delivery applies to in-stock products across Surendranagar & Wadhwan local pincodes (363001, 363002, 363030, 363035) Monday–Saturday, 10:00 AM–7:00 PM. Orders outside local express zones ship via standard courier.",
+        "2. Surendranagar Local Service Area" to "Express 25–45 minute doorstep delivery currently covers Surendranagar (363001), Surendranagar GIDC (363002), Ratanpar & Joravarnagar (363020), Wadhwan (363030), and Wadhwan GIDC (363035) Monday–Saturday, 10:00 AM–7:00 PM. Buyers outside active zones can enquire on WhatsApp for custom B2B or courier dispatch.",
         "3. Order Cancellation & OEM Warranties" to "Orders can be cancelled directly inside My Orders while in 'Placed' status before dispatch. Products carry official OEM warranties (Canon, HP, Dell, Logitech) per invoice terms.",
         "4. AI Store Assistant Disclaimer" to "AI Assistant replies are generated to help you browse and compare products. Live prices, stock availability, and totals shown at Checkout are final and authoritative. You can report any inaccurate or unsafe AI reply directly inside the chat sheet."
     )

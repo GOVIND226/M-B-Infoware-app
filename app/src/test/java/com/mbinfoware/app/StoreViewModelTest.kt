@@ -15,8 +15,10 @@ import com.mbinfoware.app.data.model.ProductReview
 import com.mbinfoware.app.data.model.QuoteRequest
 import com.mbinfoware.app.data.model.SavedAddress
 import com.mbinfoware.app.data.model.SecurityAuditLog
-import com.mbinfoware.app.data.model.ServiceTicket
+import com.mbinfoware.app.data.model.ServiceAreaConfig
+import com.mbinfoware.app.data.model.StoreContactSettings
 import com.mbinfoware.app.data.model.UserProfile
+import com.mbinfoware.app.location.DetectedLocationAddress
 import com.mbinfoware.app.data.repository.FirestoreStoreRepository
 import com.mbinfoware.app.data.repository.ProductQueryStrategy
 import com.mbinfoware.app.data.repository.ProductSearchSnapshot
@@ -83,10 +85,19 @@ class StoreViewModelTest {
         override fun observeWishlist(uid: String): Flow<Set<String>> = flowOf(emptySet())
         override fun observeSecurityLogs(uid: String): Flow<List<SecurityAuditLog>> = flowOf(emptyList())
         override fun observeOrders(uid: String): Flow<List<OrderRecord>> = flowOf(emptyList())
-        override fun observeServiceTickets(uid: String): Flow<List<ServiceTicket>> = flowOf(emptyList())
         override fun observeQuotes(uid: String): Flow<List<QuoteRequest>> = flowOf(emptyList())
         override fun observeAiChatMessages(uid: String): Flow<List<AiChatMessageRecord>> = flowOf(emptyList())
+        override fun observeStoreContactSettings(): Flow<StoreContactSettings> = flowOf(StoreContactSettings())
+        override fun observeServiceAreaConfig(): Flow<ServiceAreaConfig> = flowOf(ServiceAreaConfig.DEFAULT)
         override suspend fun seedCatalogIfBootstrapAdmin(): Result<Unit> = Result.success(Unit)
+        override suspend fun syncFcmToken(uid: String): Result<Unit> = Result.success(Unit)
+
+        var acceptedQuoteIds = mutableListOf<String>()
+
+        override suspend fun acceptQuoteOffer(uid: String, quoteId: String): Result<Unit> {
+            acceptedQuoteIds.add(quoteId)
+            return Result.success(Unit)
+        }
 
         override suspend fun updateProfile(
             uid: String,
@@ -195,7 +206,7 @@ class StoreViewModelTest {
         assertEquals("All", vm.uiState.value.selectedPriceRange)
 
         // Switching across multiple bottom tabs never builds an infinite back-stack loop
-        vm.navigateTo(AppPage.SERVICE, isBottomTab = true)
+        vm.navigateTo(AppPage.SHOP, isBottomTab = true)
         vm.navigateTo(AppPage.ORDERS, isBottomTab = true)
         vm.navigateTo(AppPage.ACCOUNT, isBottomTab = true)
         assertEquals(listOf(AppPage.HOME), vm.uiState.value.pageHistory)
@@ -252,6 +263,62 @@ class StoreViewModelTest {
             pincode = "363002"
         )
         advanceUntilIdle()
+        assertEquals(1, repo.profileUpdatesCount)
+        assertEquals(1, repo.addedAddressesCount)
+    }
+
+    @Test
+    fun twoWayQuoteAcceptanceAndServiceAreaDefaults_dispatchToRepositoryAndCalculateTotals() = runTest(testDispatcher) {
+        val repo = FakeStoreRepository()
+        val vm = StoreViewModel(
+            repository = repo,
+            currentUserId = "user_101",
+            aiAssistant = noopAiAssistant,
+            currentAuthUserProvider = { null }
+        )
+        advanceUntilIdle()
+
+        vm.acceptQuote("qt_bulk_10")
+        advanceUntilIdle()
+
+        assertEquals(listOf("qt_bulk_10"), repo.acceptedQuoteIds)
+
+        val sampleQuote = QuoteRequest(quantity = 10L, quotedUnitPrice = 12800L, status = "Quote Sent")
+        assertEquals(128000L, sampleQuote.quotedTotalPrice)
+        assertTrue(vm.uiState.value.serviceAreaConfig.isPincodeOrderable("363020"))
+        assertFalse(vm.uiState.value.serviceAreaConfig.isPincodeOrderable("380001"))
+    }
+
+    @Test
+    fun onboardingWithBlankStreet_usesDetectedDeviceLocationFallbackAutomatically() = runTest(testDispatcher) {
+        val repo = FakeStoreRepository()
+        val vm = StoreViewModel(
+            repository = repo,
+            currentUserId = "user_101",
+            aiAssistant = noopAiAssistant,
+            currentAuthUserProvider = { null }
+        )
+        advanceUntilIdle()
+
+        vm.updateDetectedLocation(
+            DetectedLocationAddress(
+                street = "Milan Cinema Road, Ambedkarnagar",
+                city = "Surendranagar",
+                pincode = "363002",
+                shortLabel = "Ambedkarnagar"
+            )
+        )
+
+        // User leaves street blank -> fallback location is saved automatically!
+        vm.completeOnboardingAndProfile(
+            name = "Govind Patadia",
+            phone = "9426218263",
+            street = "",
+            city = "",
+            pincode = ""
+        )
+        advanceUntilIdle()
+
         assertEquals(1, repo.profileUpdatesCount)
         assertEquals(1, repo.addedAddressesCount)
     }

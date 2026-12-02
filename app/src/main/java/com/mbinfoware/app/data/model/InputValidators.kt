@@ -16,6 +16,10 @@ enum class DeliveryZone(val badgeLabel: String, val etaDescription: String) {
         badgeLabel = "Standard Courier (3–5 Business Days)",
         etaDescription = "Dispatched from Surendranagar via standard surface/air courier."
     ),
+    OUT_OF_SERVICE_AREA(
+        badgeLabel = "Outside Current Local Delivery Zone",
+        etaDescription = ServiceAreaConfig.DEFAULT_SUMMARY_BANNER
+    ),
     INVALID(
         badgeLabel = "Enter a 6-digit Indian Pincode",
         etaDescription = "Please enter a valid 6-digit pincode to confirm delivery availability."
@@ -56,7 +60,13 @@ data class OrderTotals(
 object InputValidators {
     const val PAYMENT_CASH_ON_DELIVERY = "Cash on Delivery"
     val ALLOWED_PAYMENT_METHODS = setOf(PAYMENT_CASH_ON_DELIVERY)
-    val ALLOWED_TICKET_PRIORITIES = setOf("Standard", "Urgent", "Critical")
+    val ALLOWED_ORDER_STATUSES = setOf("Placed", "Processing", "Shipped", "Delivered", "Cancelled")
+    val ALLOWED_QUOTE_STATUSES = setOf(
+        "Pending follow-up", "Contacted", "Quote Sent", "Accepted", "Closed",
+        // Legacy compatibility
+        "Pending", "Quoted"
+    )
+    val ALLOWED_CONTACT_STATUSES = setOf("New", "Read", "Replied", "Reviewed")
     val ALLOWED_LOGIN_METHODS = setOf("GOOGLE", "FACE_VERIFIED", "BIOMETRIC")
     val ALLOWED_SECURITY_EVENTS = setOf(
         "GOOGLE_SIGN_IN",
@@ -78,7 +88,7 @@ object InputValidators {
         "Other"
     )
 
-    val EXPRESS_LOCAL_PINCODES = setOf("363001", "363002", "363030", "363035")
+    val EXPRESS_LOCAL_PINCODES = setOf("363001", "363002", "363020", "363030", "363035")
 
     private val EMAIL_REGEX = Regex("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$")
     private val DOC_ID_REGEX = Regex("^[a-zA-Z0-9_\\-]{1,128}$")
@@ -115,14 +125,24 @@ object InputValidators {
 
     fun isValidDocId(id: String): Boolean = DOC_ID_REGEX.matches(id)
 
-    fun classifyPincode(pincode: String): DeliveryZone {
-        val clean = pincode.trim()
-        if (!INDIAN_PINCODE_REGEX.matches(clean)) return DeliveryZone.INVALID
-        return when {
-            clean in EXPRESS_LOCAL_PINCODES -> DeliveryZone.EXPRESS_LOCAL
-            clean.startsWith("36") || clean.startsWith("37") || clean.startsWith("38") || clean.startsWith("39") ->
-                DeliveryZone.GUJARAT_COURIER
-            else -> DeliveryZone.PAN_INDIA_COURIER
+    fun classifyPincode(
+        pincode: String,
+        serviceAreaConfig: ServiceAreaConfig = ServiceAreaConfig.DEFAULT
+    ): DeliveryZone {
+        val evaluation = serviceAreaConfig.evaluatePincode(pincode)
+        return when (evaluation.status) {
+            PincodeServiceabilityStatus.INVALID_FORMAT -> DeliveryZone.INVALID
+            PincodeServiceabilityStatus.OUT_OF_ZONE -> DeliveryZone.OUT_OF_SERVICE_AREA
+            PincodeServiceabilityStatus.SERVICEABLE -> {
+                val clean = evaluation.cleanPincode
+                when {
+                    clean in EXPRESS_LOCAL_PINCODES || evaluation.matchedZone != null ->
+                        DeliveryZone.EXPRESS_LOCAL
+                    clean.startsWith("36") || clean.startsWith("37") || clean.startsWith("38") || clean.startsWith("39") ->
+                        DeliveryZone.GUJARAT_COURIER
+                    else -> DeliveryZone.PAN_INDIA_COURIER
+                }
+            }
         }
     }
 
@@ -147,7 +167,9 @@ object InputValidators {
         customerAddress: String,
         customerCity: String,
         customerPincode: String,
-        paymentMethod: String
+        paymentMethod: String,
+        customerGstin: String = "",
+        serviceAreaConfig: ServiceAreaConfig = ServiceAreaConfig.DEFAULT
     ): Boolean {
         return customerName.trim().length in 1..100 &&
             isValidEmail(customerEmail) &&
@@ -155,25 +177,9 @@ object InputValidators {
             customerAddress.trim().length in 3..260 &&
             customerCity.trim().length in 2..80 &&
             customerPincode.trim().length in 4..12 &&
-            paymentMethod in ALLOWED_PAYMENT_METHODS
-    }
-
-    fun isValidServiceTicketInput(
-        customerName: String,
-        phone: String,
-        email: String,
-        deviceModel: String,
-        issueDescription: String,
-        priority: String,
-        serialNumber: String = ""
-    ): Boolean {
-        return customerName.trim().length in 1..100 &&
-            isValidPhone(phone) &&
-            isValidEmail(email) &&
-            deviceModel.trim().length in 2..120 &&
-            serialNumber.trim().length <= 64 &&
-            issueDescription.trim().length in 5..1200 &&
-            priority in ALLOWED_TICKET_PRIORITIES
+            serviceAreaConfig.isPincodeOrderable(customerPincode) &&
+            paymentMethod in ALLOWED_PAYMENT_METHODS &&
+            isValidOptionalGstin(customerGstin)
     }
 
     fun isValidQuoteInput(

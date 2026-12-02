@@ -17,7 +17,6 @@ import com.mbinfoware.app.data.model.DefaultCatalogSeeds
 import com.mbinfoware.app.data.model.OrderRecord
 import com.mbinfoware.app.data.model.Product
 import com.mbinfoware.app.data.model.SavedAddress
-import com.mbinfoware.app.data.model.ServiceTicket
 import com.mbinfoware.app.data.model.UserProfile
 import com.mbinfoware.app.data.model.buildProductSearchTokens
 import com.mbinfoware.app.ui.viewmodel.StoreUiState
@@ -88,17 +87,6 @@ class AiLifecycleAuditBaselineTest {
                     total = 13499L,
                     itemsSummary = "Canon PIXMA G3000 All-in-One x1",
                     createdAt = Timestamp(Date(1730000000000L))
-                )
-            ),
-            serviceTickets = listOf(
-                ServiceTicket(
-                    id = "t1",
-                    userId = "u_audit",
-                    ticketNumber = "SRV-2026-701",
-                    deviceModel = "Canon PIXMA G3000",
-                    issueDescription = "Nozzle alignment check",
-                    priority = "Standard",
-                    status = "Open"
                 )
             )
         )

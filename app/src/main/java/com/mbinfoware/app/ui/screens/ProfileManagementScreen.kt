@@ -313,7 +313,7 @@ fun ProfileManagementScreen(
                                         if (!phoneValid) {
                                             "Enter at least 6 digits so we can call about deliveries"
                                         } else {
-                                            "Used for order dispatch updates and repair booking calls"
+                                            "Used for order dispatch updates and B2B quote confirmations"
                                         }
                                     )
                                 },

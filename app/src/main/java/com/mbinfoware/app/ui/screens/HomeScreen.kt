@@ -29,8 +29,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.SupportAgent
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -63,6 +63,7 @@ import androidx.compose.ui.unit.sp
 import com.mbinfoware.app.R
 import com.mbinfoware.app.data.model.AppPage
 import com.mbinfoware.app.data.model.BusinessInfo
+import com.mbinfoware.app.data.model.PincodeServiceabilityStatus
 import com.mbinfoware.app.data.model.Product
 import com.mbinfoware.app.data.remoteconfig.HomepageSectionKey
 import com.mbinfoware.app.ui.components.BlinkitProductCard
@@ -80,7 +81,7 @@ import com.mbinfoware.app.ui.viewmodel.StoreUiState
  * - Dynamic visibility & ordering of fixed existing sections via [HomepageSectionKey]
  * - Hardened Coil remote promotional / scheduled campaign banner ([StorefrontPromoBannerCard])
  * - Remote hero & support copy with guaranteed M B Infoware fallback defaults
- * - Feature-flag-aware repair & wishlist controls
+ * - Live Surendranagar hyperlocal coverage strip & wishlist controls
  */
 @Composable
 fun HomeScreen(
@@ -104,6 +105,11 @@ fun HomeScreen(
 
     val palette = remoteConfig.themePalette
     val flags = remoteConfig.featureFlags
+    val activePinToCheck = state.primaryAddress?.pincode?.ifBlank { null }
+        ?: state.detectedLocation?.pincode?.ifBlank { null }
+    val showOutsideZoneBanner = activePinToCheck != null &&
+        state.serviceAreaConfig.evaluatePincode(activePinToCheck).status == PincodeServiceabilityStatus.OUT_OF_ZONE
+
     val visibleSections = remember(remoteConfig.homepageSections, remoteConfig.promoBanner.isVisible) {
         remoteConfig.homepageSections.filter { section ->
             section != HomepageSectionKey.PROMO_BANNER || remoteConfig.promoBanner.isVisible
@@ -117,6 +123,38 @@ fun HomeScreen(
             .testTag("home_sections_list"),
         contentPadding = PaddingValues(top = 18.dp, bottom = if (state.cartCount > 0) 114.dp else 84.dp)
     ) {
+        if (showOutsideZoneBanner) {
+            item(key = "local_coverage_notice", contentType = "coverage_notice") {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = palette.primarySoft,
+                    border = BorderStroke(1.dp, palette.primaryBorder),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 18.dp, end = 18.dp, bottom = 16.dp)
+                        .testTag("home_local_coverage_strip")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.LocationOn,
+                            contentDescription = null,
+                            tint = palette.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(
+                            text = state.serviceAreaConfig.serviceSummaryBanner,
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = palette.textPrimary
+                        )
+                    }
+                }
+            }
+        }
+
         visibleSections.forEachIndexed { index, section ->
             val sectionBottomSpacing = if (index < visibleSections.lastIndex) 24.dp else 0.dp
             when (section) {
@@ -145,7 +183,7 @@ fun HomeScreen(
                                 visible = visible,
                                 hero = remoteConfig.hero,
                                 palette = palette,
-                                serviceRepairEnabled = flags.serviceRepairEnabled,
+                                quoteRequestsEnabled = flags.quoteRequestsEnabled,
                                 onNavigate = onNavigate
                             )
                         }
@@ -160,7 +198,6 @@ fun HomeScreen(
                         Box(modifier = Modifier.padding(bottom = sectionBottomSpacing)) {
                             HomeCategoriesSection(
                                 palette = palette,
-                                serviceRepairEnabled = flags.serviceRepairEnabled,
                                 onNavigate = onNavigate
                             )
                         }
@@ -252,7 +289,7 @@ private fun HomeWelcomeHeroSection(
     visible: Boolean,
     hero: HeroCopyUiModel,
     palette: StorefrontThemePalette,
-    serviceRepairEnabled: Boolean,
+    quoteRequestsEnabled: Boolean,
     onNavigate: (AppPage, String?) -> Unit
 ) {
     AnimatedVisibility(
@@ -332,9 +369,16 @@ private fun HomeWelcomeHeroSection(
                         Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, modifier = Modifier.size(17.dp))
                     }
 
-                    if (serviceRepairEnabled) {
+                    if (quoteRequestsEnabled) {
+                        val safeSecondaryLabel = if (hero.secondaryCtaLabel.contains("Repair", ignoreCase = true) ||
+                            hero.secondaryCtaLabel.contains("Service", ignoreCase = true)
+                        ) {
+                            "Bulk Quotes"
+                        } else {
+                            hero.secondaryCtaLabel
+                        }
                         OutlinedButton(
-                            onClick = { onNavigate(AppPage.SERVICE, null) },
+                            onClick = { onNavigate(AppPage.CONTACT, null) },
                             shape = RoundedCornerShape(14.dp),
                             border = BorderStroke(1.2.dp, palette.primaryBorder),
                             colors = ButtonDefaults.outlinedButtonColors(
@@ -344,12 +388,12 @@ private fun HomeWelcomeHeroSection(
                             modifier = Modifier
                                 .weight(1f)
                                 .height(50.dp)
-                                .testTag("home_book_repair_button")
+                                .testTag("home_bulk_quotes_button")
                         ) {
-                            Icon(Icons.Filled.Build, contentDescription = null, modifier = Modifier.size(17.dp))
+                            Icon(Icons.Filled.SupportAgent, contentDescription = null, modifier = Modifier.size(17.dp))
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = hero.secondaryCtaLabel,
+                                text = safeSecondaryLabel,
                                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -365,7 +409,6 @@ private fun HomeWelcomeHeroSection(
 @Composable
 private fun HomeCategoriesSection(
     palette: StorefrontThemePalette,
-    serviceRepairEnabled: Boolean,
     onNavigate: (AppPage, String?) -> Unit
 ) {
     Column(
@@ -422,18 +465,14 @@ private fun HomeCategoriesSection(
                 onClick = { onNavigate(AppPage.SHOP, "Accessories") },
                 modifier = Modifier.weight(1f).testTag("category_tile_accessories")
             )
-            if (serviceRepairEnabled) {
-                SimpleCategoryTile(
-                    title = "Printer Repair",
-                    subtitle = "Book Technician",
-                    imageRes = R.drawable.printers_banner,
-                    palette = palette,
-                    onClick = { onNavigate(AppPage.SERVICE, null) },
-                    modifier = Modifier.weight(1f).testTag("category_tile_repair")
-                )
-            } else {
-                Spacer(modifier = Modifier.weight(1f))
-            }
+            SimpleCategoryTile(
+                title = "Bulk & B2B",
+                subtitle = "GIDC, Schools & Offices",
+                imageRes = R.drawable.printers_banner,
+                palette = palette,
+                onClick = { onNavigate(AppPage.CONTACT, null) },
+                modifier = Modifier.weight(1f).testTag("category_tile_b2b")
+            )
         }
     }
 }

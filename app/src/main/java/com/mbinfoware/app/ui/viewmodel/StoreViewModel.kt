@@ -26,9 +26,11 @@ import com.mbinfoware.app.data.model.ProductReview
 import com.mbinfoware.app.data.model.QuoteRequest
 import com.mbinfoware.app.data.model.SavedAddress
 import com.mbinfoware.app.data.model.SecurityAuditLog
-import com.mbinfoware.app.data.model.ServiceTicket
+import com.mbinfoware.app.data.model.ServiceAreaConfig
+import com.mbinfoware.app.data.model.StoreContactSettings
 import com.mbinfoware.app.data.model.UserProfile
 import com.mbinfoware.app.data.repository.FirestoreStoreRepository
+import com.mbinfoware.app.location.DetectedLocationAddress
 import com.mbinfoware.app.security.SecurityVault
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -67,8 +69,8 @@ data class StoreUiState(
     val wishlistIds: Set<String> = emptySet(),
     val securityLogs: List<SecurityAuditLog> = emptyList(),
     val orders: List<OrderRecord> = emptyList(),
-    val serviceTickets: List<ServiceTicket> = emptyList(),
     val quotes: List<QuoteRequest> = emptyList(),
+    val serviceAreaConfig: ServiceAreaConfig = ServiceAreaConfig.DEFAULT,
     val searchQuery: String = "",
     val selectedCategory: String = "All",
     val selectedPriceRange: String = "All",
@@ -91,6 +93,8 @@ data class StoreUiState(
     val activeInvoiceItems: List<OrderLineItem> = emptyList(),
     val lastConfirmedOrder: OrderRecord? = null,
     val lastConfirmedItems: List<OrderLineItem> = emptyList(),
+    val storeContactSettings: StoreContactSettings = StoreContactSettings(),
+    val detectedLocation: DetectedLocationAddress? = null,
     val snackbarMessage: String? = null,
     val errorBanner: String? = null,
     val isBusy: Boolean = false
@@ -233,6 +237,18 @@ class StoreViewModel(
         }
         startRealtimeProductSearch()
 
+        streamsScope.launch {
+            repository.observeStoreContactSettings()
+                .catch { /* Keep default BusinessInfo fallback */ }
+                .collect { settings -> _uiState.update { it.copy(storeContactSettings = settings) } }
+        }
+
+        streamsScope.launch {
+            repository.observeServiceAreaConfig()
+                .catch { /* Keep default Surendranagar zones fallback */ }
+                .collect { areas -> _uiState.update { it.copy(serviceAreaConfig = areas) } }
+        }
+
         if (currentUserId.isBlank()) {
             _uiState.update { it.copy(isLoadingProfile = false, isLoadingAiHistory = false) }
             return
@@ -240,6 +256,7 @@ class StoreViewModel(
 
         retryProfileSync()
         streamsScope.launch { repository.seedCatalogIfBootstrapAdmin() }
+        streamsScope.launch { repository.syncFcmToken(currentUserId) }
 
         streamsScope.launch {
             repository.observeUserProfile(currentUserId)
@@ -279,12 +296,6 @@ class StoreViewModel(
             repository.observeOrders(currentUserId)
                 .catch { handleStreamError("orders", it) }
                 .collect { orders -> _uiState.update { it.copy(orders = orders) } }
-        }
-
-        streamsScope.launch {
-            repository.observeServiceTickets(currentUserId)
-                .catch { handleStreamError("service_tickets", it) }
-                .collect { tickets -> _uiState.update { it.copy(serviceTickets = tickets) } }
         }
 
         streamsScope.launch {
@@ -670,31 +681,58 @@ class StoreViewModel(
         }
     }
 
+    fun updateDetectedLocation(location: DetectedLocationAddress?) {
+        if (location != null) {
+            _uiState.update { it.copy(detectedLocation = location) }
+        }
+    }
+
+    fun syncPushTokenNow() {
+        if (currentUserId.isNotBlank()) {
+            streamsScope.launch { repository.syncFcmToken(currentUserId) }
+        }
+    }
+
     // --- PROFILE, SECURITY & ACCOUNT DELETION ---
 
     fun completeOnboardingAndProfile(name: String, phone: String, street: String, city: String, pincode: String) {
         if (_uiState.value.isBusy || _uiState.value.isGuestMode) return
-        if (street.trim().isNotEmpty() && !InputValidators.isValidPhone(phone)) {
+        val typedStreet = street.trim()
+        if (typedStreet.isNotEmpty() && !InputValidators.isValidPhone(phone)) {
             showToast("Please enter a valid phone number (min 6 digits) to save your delivery address.")
             return
         }
-        if (street.trim().length in 1..2) {
+        if (typedStreet.length in 1..2) {
             showToast("Please enter a complete street/house address (min 3 characters) or leave it blank.")
             return
         }
+        val fallbackLoc = _uiState.value.detectedLocation
+        val effectiveStreet = if (typedStreet.length >= 3) typedStreet else fallbackLoc?.street.orEmpty()
+        val effectiveCity = if (typedStreet.length >= 3) {
+            city.ifBlank { "Surendranagar" }
+        } else {
+            fallbackLoc?.city ?: city.ifBlank { "Surendranagar" }
+        }
+        val effectivePincode = if (typedStreet.length >= 3) {
+            pincode.ifBlank { "363002" }
+        } else {
+            fallbackLoc?.pincode ?: pincode.ifBlank { "363002" }
+        }
+        val addressLabel = if (typedStreet.length >= 3) "Home" else "Current Location"
+
         viewModelScope.launch {
             _uiState.update { it.copy(isBusy = true) }
             repository.updateProfile(currentUserId, name, phone, onboardingCompleted = true)
                 .onSuccess {
-                    if (street.trim().length >= 3 && InputValidators.isValidPhone(phone)) {
+                    if (effectiveStreet.length >= 3 && InputValidators.isValidPhone(phone)) {
                         repository.addAddress(
                             uid = currentUserId,
-                            label = "Home",
+                            label = addressLabel,
                             recipientName = name,
                             phone = phone,
-                            street = street,
-                            city = city.ifBlank { "Surendranagar" },
-                            pincode = pincode.ifBlank { "363002" },
+                            street = effectiveStreet,
+                            city = effectiveCity,
+                            pincode = effectivePincode,
                             setAsDefault = true,
                             existingAddresses = _uiState.value.addresses
                         )
@@ -853,7 +891,8 @@ class StoreViewModel(
         city: String,
         pincode: String,
         paymentMethod: String,
-        deliveryNote: String
+        deliveryNote: String,
+        customerGstin: String = ""
     ) {
         if (_uiState.value.isBusy) return
         if (_uiState.value.isGuestMode) {
@@ -868,7 +907,21 @@ class StoreViewModel(
         val cartFingerprint = currentCart.joinToString("|") { "${it.productId}:${it.quantity}" }
         val minuteBucket = System.currentTimeMillis() / 120_000L
         val idempotencyKey = SecurityVault.sha256Hex("$currentUserId|$cartFingerprint|$minuteBucket").take(8)
+        val expectedOrderId = "ord_${idempotencyKey.lowercase()}"
+        val alreadyPlaced = _uiState.value.orders.firstOrNull { it.id == expectedOrderId }
+        if (alreadyPlaced != null) {
+            _uiState.update {
+                it.copy(
+                    lastConfirmedOrder = alreadyPlaced,
+                    currentPage = AppPage.ORDER_CONFIRMATION,
+                    pageHistory = it.pageHistory.filterNot { p -> p == AppPage.CHECKOUT || p == AppPage.ORDER_CONFIRMATION }
+                )
+            }
+            return
+        }
 
+        val currentCatalog = _uiState.value.products
+        val currentAreas = _uiState.value.serviceAreaConfig
         viewModelScope.launch {
             _uiState.update { it.copy(isBusy = true) }
             repository.placeOrder(
@@ -882,8 +935,29 @@ class StoreViewModel(
                 customerPincode = pincode,
                 paymentMethod = paymentMethod,
                 deliveryNote = deliveryNote,
-                idempotencyKey = idempotencyKey
+                customerGstin = customerGstin,
+                idempotencyKey = idempotencyKey,
+                liveCatalog = currentCatalog,
+                serviceAreaConfig = currentAreas
             ).onSuccess { order ->
+                // If the customer had not saved an address yet (e.g. used current location fallback),
+                // automatically save it so future checkouts are 1-tap.
+                if (_uiState.value.addresses.isEmpty() && InputValidators.isValidAddressInput(name, phone, address, city, pincode)) {
+                    val usedDetected = _uiState.value.detectedLocation?.street == address.trim()
+                    streamsScope.launch {
+                        repository.addAddress(
+                            uid = currentUserId,
+                            label = if (usedDetected) "Current Location" else "Home",
+                            recipientName = name,
+                            phone = phone,
+                            street = address,
+                            city = city,
+                            pincode = pincode,
+                            setAsDefault = true,
+                            existingAddresses = emptyList()
+                        )
+                    }
+                }
                 val confirmedItems = currentCart.map {
                     OrderLineItem(
                         userId = currentUserId,
@@ -939,40 +1013,19 @@ class StoreViewModel(
         }
     }
 
-    // --- SERVICE TICKETS, QUOTES, CONTACTS & REVIEWS ---
+    // --- QUOTES, CONTACTS & REVIEWS ---
 
-    fun submitServiceTicket(
-        customerName: String,
-        phone: String,
-        email: String,
-        deviceModel: String,
-        serialNumber: String,
-        issueDescription: String,
-        priority: String,
-        onCreated: (String) -> Unit
-    ) {
-        if (_uiState.value.isBusy) return
-        if (_uiState.value.isGuestMode) {
-            requestSignInPrompt("Sign in with Google to book a printer repair and track its status.")
-            return
-        }
+    fun acceptQuote(quoteId: String) {
+        if (_uiState.value.isBusy || _uiState.value.isGuestMode) return
         viewModelScope.launch {
             _uiState.update { it.copy(isBusy = true) }
-            repository.createServiceTicket(
-                uid = currentUserId,
-                customerName = customerName,
-                phone = phone,
-                email = email,
-                deviceModel = deviceModel,
-                serialNumber = serialNumber,
-                issueDescription = issueDescription,
-                priority = priority
-            ).onSuccess { ticketNumber ->
-                _uiState.update { it.copy(isBusy = false, snackbarMessage = "Ticket $ticketNumber created!") }
-                onCreated(ticketNumber)
-            }.onFailure { err ->
-                _uiState.update { it.copy(isBusy = false, snackbarMessage = err.localizedMessage ?: "Ticket creation failed") }
-            }
+            repository.acceptQuoteOffer(currentUserId, quoteId)
+                .onSuccess {
+                    _uiState.update { it.copy(isBusy = false, snackbarMessage = "Quote accepted! Our B2B team will confirm dispatch.") }
+                }
+                .onFailure { err ->
+                    _uiState.update { it.copy(isBusy = false, snackbarMessage = err.localizedMessage ?: "Could not accept quote") }
+                }
         }
     }
 

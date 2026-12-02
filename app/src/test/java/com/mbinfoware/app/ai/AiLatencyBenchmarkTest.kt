@@ -18,7 +18,6 @@ import com.mbinfoware.app.data.model.OrderRecord
 import com.mbinfoware.app.data.model.Product
 import com.mbinfoware.app.data.model.QuoteRequest
 import com.mbinfoware.app.data.model.SavedAddress
-import com.mbinfoware.app.data.model.ServiceTicket
 import com.mbinfoware.app.data.model.UserProfile
 import com.mbinfoware.app.data.model.buildProductSearchTokens
 import com.mbinfoware.app.data.model.formatInr
@@ -54,7 +53,7 @@ class AiLatencyBenchmarkTest {
         "Toner Price & Stock" to "HP 12A toner price and stock?",
         "Spec Comparison" to "Compare Canon PIXMA G3000 and HP LaserJet Pro M404n specs",
         "Order Status" to "Show my latest order status",
-        "Repair Tracking" to "What is the status of my printer repair ticket SRV-2026-501?",
+        "Delivery Coverage" to "Do you deliver to pincode 363020 in Ratanpar?",
         "Gujarati Query" to "પ્રિન્ટરનો ભાવ શું છે?"
     )
 
@@ -104,14 +103,6 @@ class AiLatencyBenchmarkTest {
             appendLine("Recent Orders (${state.orders.size} total):")
             state.orders.take(5).forEach { order ->
                 appendLine("- ${order.orderNumber} | Status: ${order.status} | Total: ${formatInr(order.total)} (${order.paymentMethod}) | Items: ${order.itemsSummary} | Date: ${formatTimestamp(order.createdAt)}")
-            }
-        }
-        if (state.serviceTickets.isEmpty()) {
-            appendLine("Printer Repair Tickets: None submitted yet.")
-        } else {
-            appendLine("Recent Repair Tickets (${state.serviceTickets.size} total):")
-            state.serviceTickets.take(5).forEach { t ->
-                appendLine("- ${t.ticketNumber} | Device: ${t.deviceModel} | Status: ${t.status} | Priority: ${t.priority} | Issue: ${t.issueDescription.take(100)}")
             }
         }
         if (state.quotes.isNotEmpty()) {
@@ -170,17 +161,6 @@ class AiLatencyBenchmarkTest {
                     total = 13499L + idx * 500L,
                     itemsSummary = "Canon PIXMA G3000 All-in-One x1",
                     createdAt = Timestamp(Date(1730000000000L + idx * 86_400_000L))
-                )
-            },
-            serviceTickets = (1..3).map { idx ->
-                ServiceTicket(
-                    id = "t$idx",
-                    userId = "bench_u",
-                    ticketNumber = "SRV-2026-50$idx",
-                    deviceModel = "Canon PIXMA G3000",
-                    issueDescription = "Paper jam sensor check and printhead alignment",
-                    priority = "Standard",
-                    status = "In Progress"
                 )
             },
             quotes = listOf(QuoteRequest(id = "q1", userId = "bench_u", productName = "HP LaserJet Pro M404n Mono", quantity = 8L, status = "Pending"))

@@ -305,18 +305,14 @@ object StorefrontRemoteConfigUiMapper {
      */
     fun resolveBannerNavigation(
         route: BannerActionRoute,
-        featureFlags: StorefrontFeatureFlagsUiModel
+        @Suppress("UNUSED_PARAMETER") featureFlags: StorefrontFeatureFlagsUiModel
     ): BannerNavigationTarget? = when (route) {
         BannerActionRoute.NONE -> null
         BannerActionRoute.SHOP_ALL -> BannerNavigationTarget(AppPage.SHOP, "All")
         BannerActionRoute.SHOP_PRINTERS -> BannerNavigationTarget(AppPage.SHOP, "Printers")
         BannerActionRoute.SHOP_TONER -> BannerNavigationTarget(AppPage.SHOP, "Toner & Ink")
         BannerActionRoute.SHOP_ACCESSORIES -> BannerNavigationTarget(AppPage.SHOP, "Accessories")
-        BannerActionRoute.SERVICE -> if (featureFlags.serviceRepairEnabled) {
-            BannerNavigationTarget(AppPage.SERVICE, null)
-        } else {
-            null
-        }
+        BannerActionRoute.SERVICE -> null
         BannerActionRoute.CONTACT -> BannerNavigationTarget(AppPage.CONTACT, null)
         BannerActionRoute.ORDERS -> BannerNavigationTarget(AppPage.ORDERS, null)
     }

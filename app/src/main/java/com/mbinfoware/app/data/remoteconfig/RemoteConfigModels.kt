@@ -123,10 +123,10 @@ data class RemoteThemeConfig(
 @Keep
 data class RemoteHeroConfig(
     val badgeText: String = "Trusted Since 1995 • Surendranagar",
-    val headline: String = "Printers, Ink & Repair\nMade Simple.",
-    val subtitle: String = "Genuine HP & Canon printers, toner refills, and doorstep repair — delivered fast to your home or office.",
+    val headline: String = "Printers, Toner & Tech\nMade Simple.",
+    val subtitle: String = "Genuine HP & Canon printers, toner cartridges, and office accessories — delivered fast in Surendranagar.",
     val primaryCtaLabel: String = "Shop Now",
-    val secondaryCtaLabel: String = "Book Repair",
+    val secondaryCtaLabel: String = "Bulk Quotes",
     val supportTitle: String = "Need help ordering?",
     val supportSubtitle: String = "Speak directly with our Mega Mall showroom team."
 )

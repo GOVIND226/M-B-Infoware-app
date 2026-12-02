@@ -59,6 +59,7 @@ import com.mbinfoware.app.data.model.QuoteRequest
 import com.mbinfoware.app.data.model.formatInr
 import com.mbinfoware.app.data.model.formatTimestamp
 import com.mbinfoware.app.ui.theme.ActionGreen
+import com.mbinfoware.app.ui.theme.ActionGreenBorder
 import com.mbinfoware.app.ui.theme.ActionGreenSoft
 import com.mbinfoware.app.ui.theme.BorderHairline
 import com.mbinfoware.app.ui.theme.BrandBlue
@@ -79,6 +80,7 @@ fun OrderTrackingScreen(
     state: StoreUiState,
     onOpenInvoice: (OrderRecord) -> Unit,
     onCancelOrder: (String) -> Unit,
+    onAcceptQuote: (String) -> Unit = {},
     onRequestSignIn: () -> Unit = {}
 ) {
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
@@ -258,7 +260,11 @@ fun OrderTrackingScreen(
                         }
                     } else {
                         items(state.quotes, key = { it.id }) { quote ->
-                            QuoteTrackCard(quote = quote)
+                            QuoteTrackCard(
+                                quote = quote,
+                                isBusy = state.isBusy,
+                                onAcceptQuote = { onAcceptQuote(quote.id) }
+                            )
                         }
                     }
                 }
@@ -310,7 +316,14 @@ fun OrderTrackingScreen(
 }
 
 @Composable
-private fun QuoteTrackCard(quote: QuoteRequest) {
+private fun QuoteTrackCard(
+    quote: QuoteRequest,
+    isBusy: Boolean,
+    onAcceptQuote: () -> Unit
+) {
+    val canAccept = quote.status == "Quote Sent" || quote.status == "Quoted"
+    val isAcceptedOrSent = canAccept || quote.status == "Accepted"
+
     Card(
         shape = RoundedCornerShape(22.dp),
         colors = CardDefaults.cardColors(containerColor = SurfaceWhite),
@@ -318,7 +331,7 @@ private fun QuoteTrackCard(quote: QuoteRequest) {
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -338,36 +351,103 @@ private fun QuoteTrackCard(quote: QuoteRequest) {
                 }
                 Surface(
                     shape = RoundedCornerShape(50),
-                    color = when (quote.status) {
-                        "Quoted" -> ActionGreenSoft
-                        "Closed" -> SurfaceSoft
+                    color = when {
+                        isAcceptedOrSent -> ActionGreenSoft
+                        quote.status == "Closed" -> SurfaceSoft
                         else -> BrandBlueSoft
                     }
                 ) {
                     Text(
                         text = quote.status,
                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                        color = when (quote.status) {
-                            "Quoted" -> ActionGreen
-                            "Closed" -> InkSecondary
+                        color = when {
+                            isAcceptedOrSent -> ActionGreen
+                            quote.status == "Closed" -> InkSecondary
                             else -> BrandBlue
                         },
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
                     )
                 }
             }
+
+            if (quote.quotedUnitPrice != null && quote.quotedUnitPrice > 0L) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = ActionGreenSoft,
+                    border = BorderStroke(1.dp, ActionGreenBorder),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = "Offered Bulk Price: ${formatInr(quote.quotedUnitPrice)} / unit",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                            color = ActionGreen
+                        )
+                        quote.quotedTotalPrice?.let { totalPrice ->
+                            Text(
+                                text = "Estimated Total (${quote.quantity} units): ${formatInr(totalPrice)} (incl. GST)",
+                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = InkPrimary
+                            )
+                        }
+                        if (!quote.validUntil.isNullOrBlank()) {
+                            Text(
+                                text = "Valid Until: ${quote.validUntil}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = InkSecondary
+                            )
+                        }
+                        if (!quote.adminNote.isNullOrBlank()) {
+                            Text(
+                                text = "Store Note: ${quote.adminNote}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = InkSecondary
+                            )
+                        }
+                    }
+                }
+            } else if (!quote.adminNote.isNullOrBlank()) {
+                Text(
+                    text = "Store Reply: ${quote.adminNote}",
+                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = BrandBlue
+                )
+            }
+
             if (!quote.notes.isNullOrBlank()) {
                 Text(
-                    text = "Notes: ${quote.notes}",
+                    text = "Your Notes: ${quote.notes}",
                     style = MaterialTheme.typography.bodySmall,
                     color = InkSecondary
                 )
             }
-            Text(
-                text = "Our B2B team reaches out on ${quote.phone} / WhatsApp with itemized bulk pricing.",
-                style = MaterialTheme.typography.labelSmall,
-                color = InkMuted
-            )
+
+            if (canAccept) {
+                Button(
+                    onClick = onAcceptQuote,
+                    enabled = !isBusy,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = ActionGreen, contentColor = Color.White),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("accept_quote_button_${quote.id}")
+                ) {
+                    Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Accept Bulk Quote", fontWeight = FontWeight.Bold)
+                }
+            } else {
+                Text(
+                    text = if (quote.status == "Accepted") {
+                        "Quote accepted! Our B2B desk at Mega Mall will coordinate delivery/pickup."
+                    } else {
+                        "Our B2B team updates pricing right here and reaches out on ${quote.phone} / WhatsApp."
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = InkMuted
+                )
+            }
         }
     }
 }

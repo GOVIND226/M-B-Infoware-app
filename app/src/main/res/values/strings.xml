@@ -4,12 +4,10 @@
     <string name="hero_badge">Trusted local tech partner since 1995</string>
     <string name="hero_title_prefix">Printers, accessories,</string>
     <string name="hero_title_highlight">and dependable after-sales support.</string>
-    <string name="hero_subtitle">Shop genuine products, request quotes, and raise printer service tickets from one clean storefront built for everyday buyers and businesses.</string>
+    <string name="hero_subtitle">Shop genuine products, request bulk B2B quotes, and track local deliveries from one clean storefront built for everyday buyers and businesses.</string>
     <string name="cta_shop_products">Shop Products</string>
-    <string name="cta_book_service">Book Printer Service</string>
     <string name="nav_home">Home</string>
     <string name="nav_shop">Shop</string>
-    <string name="nav_service">Service</string>
     <string name="nav_track">Track</string>
     <string name="nav_account">Account</string>
     <string name="nav_about">About</string>
@@ -30,10 +28,10 @@
     <string name="welcome_eyebrow">COMPLETE TECH ECOSYSTEM</string>
     <string name="welcome_headline_line1">Technology,</string>
     <string name="welcome_headline_line2">Made Simpler.</string>
-    <string name="welcome_description">Explore genuine laptops, desktops, printers &amp; OEM toners, book certified multi-brand repairs, and get instant store assistance — all in one place.</string>
+    <string name="welcome_description">Explore genuine printers, OEM toners &amp; computer accessories, request B2B bulk quotes, and get instant store assistance — all in one place.</string>
     <string name="welcome_pillar_genuine">Genuine\nOEM</string>
     <string name="welcome_pillar_delivery">Express\nCOD</string>
-    <string name="welcome_pillar_repair">Expert\nRepair</string>
+    <string name="welcome_pillar_b2b">GST Bill\n&amp; B2B</string>
     <string name="welcome_cta_get_started">Get Started</string>
     <string name="welcome_cta_browse_guest">Browse Store as Guest</string>
     <string name="welcome_footer_reassurance">Trusted by homes, offices &amp; institutions for 30+ years.</string>

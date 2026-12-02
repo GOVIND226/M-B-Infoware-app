@@ -21,7 +21,6 @@ import com.mbinfoware.app.data.ai.StoreAiAssistant
 import com.mbinfoware.app.data.model.AiChatMessageRecord
 import com.mbinfoware.app.data.model.DefaultCatalogSeeds
 import com.mbinfoware.app.data.model.OrderRecord
-import com.mbinfoware.app.data.model.ServiceTicket
 import com.mbinfoware.app.data.model.UserProfile
 import com.mbinfoware.app.ui.viewmodel.StoreUiState
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -82,17 +81,6 @@ class AiFailureRegressionAndDiagnosticTest {
                 itemsCount = 1L,
                 itemsSummary = "Canon PIXMA G3000 All-in-One x1",
                 createdAt = Timestamp(Date(1730000000000L))
-            )
-        ),
-        serviceTickets = listOf(
-            ServiceTicket(
-                id = "srv_1",
-                userId = "cust_1",
-                ticketNumber = "SRV-2026-441",
-                deviceModel = "Canon PIXMA G3000",
-                issueDescription = "Paper jam sensor check",
-                priority = "Standard",
-                status = "In Progress"
             )
         )
     )
@@ -370,7 +358,7 @@ class AiFailureRegressionAndDiagnosticTest {
             Triple("Is HP 12A toner in stock right now?", AiIntent.PRODUCT_CATALOG, "HP 12A Black LaserJet Toner is in stock at ₹4,450."),
             Triple("Compare Canon PIXMA G3000 and HP LaserJet Pro M404n", AiIntent.PRODUCT_SPECS_OR_COMPARE, "Canon PIXMA G3000 is ₹13,499 color ink tank vs HP LaserJet Pro M404n at ₹21,999."),
             Triple("What is my latest order status?", AiIntent.ORDER_INQUIRY, "Your order MBI-2026-8841 is Out for Delivery."),
-            Triple("My Canon printer has a paper jam, how do I book a repair?", AiIntent.REPAIR_SERVICE, "You can book a repair in the Repair tab; ticket SRV-2026-441 is In Progress.")
+            Triple("Which pincodes in Surendranagar do you deliver to?", AiIntent.STORE_INFO_OR_POLICY, "We deliver across 363001, 363002, 363020, 363030, and 363035.")
         )
 
         for ((index, tc) in testCases.withIndex()) {

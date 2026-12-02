@@ -395,7 +395,8 @@ class Stage3StorefrontUiIntegrationTest {
         assertEquals(BannerNavigationTarget(AppPage.CONTACT, null), StorefrontRemoteConfigUiMapper.resolveBannerNavigation(BannerActionRoute.CONTACT, allEnabled))
         assertEquals(BannerNavigationTarget(AppPage.ORDERS, null), StorefrontRemoteConfigUiMapper.resolveBannerNavigation(BannerActionRoute.ORDERS, allEnabled))
 
-        assertEquals(BannerNavigationTarget(AppPage.SERVICE, null), StorefrontRemoteConfigUiMapper.resolveBannerNavigation(BannerActionRoute.SERVICE, allEnabled))
+        // Legacy SERVICE banner route safely resolves to null since the repair module is removed
+        assertNull(StorefrontRemoteConfigUiMapper.resolveBannerNavigation(BannerActionRoute.SERVICE, allEnabled))
         assertNull(StorefrontRemoteConfigUiMapper.resolveBannerNavigation(BannerActionRoute.SERVICE, repairDisabled))
     }
 

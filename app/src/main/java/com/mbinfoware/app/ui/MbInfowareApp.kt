@@ -1,11 +1,14 @@
 package com.mbinfoware.app.ui
 
+import android.Manifest
 import android.app.Application
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -33,7 +36,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.ErrorOutline
@@ -64,6 +66,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -94,6 +97,8 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.mbinfoware.app.R
 import com.mbinfoware.app.data.model.AppPage
 import com.mbinfoware.app.data.repository.FirestoreStoreRepository
+import com.mbinfoware.app.location.DetectedLocationAddress
+import com.mbinfoware.app.location.DeviceLocationAddressHelper
 import com.mbinfoware.app.security.AuthEntryDestination
 import com.mbinfoware.app.security.AuthEntryViewModel
 import com.mbinfoware.app.security.AuthErrorFeedback
@@ -122,7 +127,6 @@ import com.mbinfoware.app.ui.screens.ProductDetailDialog
 import com.mbinfoware.app.ui.screens.ProfileManagementScreen
 import com.mbinfoware.app.ui.screens.QuoteRequestDialog
 import com.mbinfoware.app.ui.screens.SecurityCenterScreen
-import com.mbinfoware.app.ui.screens.ServiceScreen
 import com.mbinfoware.app.ui.screens.ShopScreen
 import com.mbinfoware.app.ui.screens.SplashIntroScreen
 import com.mbinfoware.app.ui.screens.TaxInvoiceDialog
@@ -143,6 +147,7 @@ import com.mbinfoware.app.ui.theme.SurfaceWhite
 import com.mbinfoware.app.ui.viewmodel.RemoteConfigViewModel
 import com.mbinfoware.app.ui.viewmodel.StoreViewModel
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 
 private data class NavTab(
     val page: AppPage,
@@ -152,6 +157,8 @@ private data class NavTab(
 
 @Composable
 fun MbInfowareRoot(
+    requestedTargetPage: AppPage? = null,
+    onConsumeTargetPage: () -> Unit = {},
     onSplashActiveChanged: (Boolean) -> Unit = {},
     onSystemBarsStyleChanged: (lightStatusBars: Boolean, lightNavigationBars: Boolean) -> Unit = { lightStatus, _ ->
         onSplashActiveChanged(!lightStatus)
@@ -166,6 +173,75 @@ fun MbInfowareRoot(
     val authState by authEntryViewModel.state.collectAsStateWithLifecycle()
 
     var isClearingSession by remember { mutableStateOf(false) }
+    var detectedLocation by remember { mutableStateOf<DetectedLocationAddress?>(null) }
+    var locationRefreshTick by remember { mutableIntStateOf(0) }
+    var notificationGrantTick by remember { mutableIntStateOf(0) }
+
+    val firstBootPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        if (results[Manifest.permission.POST_NOTIFICATIONS] == true) {
+            notificationGrantTick++
+        }
+        if (results[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            results[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        ) {
+            locationRefreshTick++
+        }
+    }
+
+    val manualLocationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        if (results[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            results[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        ) {
+            locationRefreshTick++
+        }
+    }
+
+    // Ask Push Notification + Location permissions on first app boot right after Splash finishes
+    LaunchedEffect(authState.destination) {
+        if (authState.destination != AuthEntryDestination.SPLASH) {
+            if (!DeviceLocationAddressHelper.hasPromptedFirstBootPermissions(context)) {
+                DeviceLocationAddressHelper.markFirstBootPermissionsPrompted(context)
+                val toAsk = DeviceLocationAddressHelper.buildFirstBootPermissionsToRequest(context)
+                if (toAsk.isNotEmpty()) {
+                    firstBootPermissionLauncher.launch(toAsk)
+                }
+            }
+            if (DeviceLocationAddressHelper.hasLocationPermission(context) && detectedLocation == null) {
+                locationRefreshTick++
+            }
+        }
+    }
+
+    LaunchedEffect(locationRefreshTick) {
+        if (locationRefreshTick > 0 && DeviceLocationAddressHelper.hasLocationPermission(context)) {
+            val resolved = DeviceLocationAddressHelper.resolveFallbackLocationAddress(context)
+            if (resolved != null) {
+                detectedLocation = resolved
+            }
+        }
+    }
+
+    val requestOrRefreshCurrentLocation: () -> Unit = {
+        if (DeviceLocationAddressHelper.hasLocationPermission(context)) {
+            scope.launch {
+                val resolved = DeviceLocationAddressHelper.resolveFallbackLocationAddress(context)
+                if (resolved != null) {
+                    detectedLocation = resolved
+                }
+            }
+        } else {
+            manualLocationPermissionLauncher.launch(
+                arrayOf(
+                    Manifest.permission.ACCESS_FINE_LOCATION,
+                    Manifest.permission.ACCESS_COARSE_LOCATION
+                )
+            )
+        }
+    }
 
     DisposableEffect(authController) {
         val listener = FirebaseAuth.AuthStateListener { auth ->
@@ -327,6 +403,11 @@ fun MbInfowareRoot(
                         currentUserId = activeUid,
                         authState = authState,
                         authController = authController,
+                        requestedTargetPage = requestedTargetPage,
+                        onConsumeTargetPage = onConsumeTargetPage,
+                        detectedLocation = detectedLocation,
+                        notificationGrantTick = notificationGrantTick,
+                        onRequestCurrentLocation = requestOrRefreshCurrentLocation,
                         onLaunchGoogleSignIn = launchInteractiveGoogleSignIn,
                         onToggleScreenShield = onToggleScreenShield,
                         onSignOut = { beforeClear ->
@@ -354,6 +435,11 @@ private fun StoreHost(
     currentUserId: String,
     authState: AuthFlowUiState,
     authController: AuthFlowController,
+    requestedTargetPage: AppPage? = null,
+    onConsumeTargetPage: () -> Unit = {},
+    detectedLocation: DetectedLocationAddress? = null,
+    notificationGrantTick: Int = 0,
+    onRequestCurrentLocation: () -> Unit = {},
     onLaunchGoogleSignIn: () -> Unit,
     onToggleScreenShield: (Boolean) -> Unit,
     onSignOut: (beforeClear: () -> Unit) -> Unit
@@ -370,7 +456,11 @@ private fun StoreHost(
                 val app = checkNotNull(this[APPLICATION_KEY]) { "APPLICATION_KEY missing" }
                 val savedState = createSavedStateHandle()
                 val databaseId = app.getString(R.string.firestore_database_id)
-                val db = FirebaseFirestore.getInstance(databaseId)
+                val db = if (databaseId.isNotBlank() && databaseId != "(default)") {
+                    FirebaseFirestore.getInstance(databaseId)
+                } else {
+                    FirebaseFirestore.getInstance()
+                }
                 StoreViewModel(
                     repository = FirestoreStoreRepository(db),
                     currentUserId = currentUserId,
@@ -379,6 +469,23 @@ private fun StoreHost(
             }
         }
     )
+
+    LaunchedEffect(requestedTargetPage, viewModel) {
+        if (requestedTargetPage != null) {
+            viewModel.navigateTo(requestedTargetPage, isBottomTab = true)
+            onConsumeTargetPage()
+        }
+    }
+
+    LaunchedEffect(detectedLocation, viewModel) {
+        viewModel.updateDetectedLocation(detectedLocation)
+    }
+
+    LaunchedEffect(notificationGrantTick, viewModel) {
+        if (notificationGrantTick > 0) {
+            viewModel.syncPushTokenNow()
+        }
+    }
 
     val remoteConfigViewModel: RemoteConfigViewModel = viewModel(
         key = "remote_config_$sessionKey",
@@ -550,6 +657,7 @@ private fun StoreHost(
                 AccountOnboardingScreen(
                     profile = profile,
                     isBusy = state.isBusy,
+                    detectedLocation = state.detectedLocation,
                     onCompleteProfile = { name, phone, street, city, pincode ->
                         viewModel.completeOnboardingAndProfile(name, phone, street, city, pincode)
                     }
@@ -568,27 +676,19 @@ private fun StoreHost(
                 viewModel.closeQuoteDialog()
             }
         }
-        LaunchedEffect(featureFlags.serviceRepairEnabled, state.currentPage) {
-            if (!featureFlags.serviceRepairEnabled && state.currentPage == AppPage.SERVICE) {
-                viewModel.navigateTo(AppPage.HOME, isBottomTab = true)
-            }
-        }
 
-        val navTabs = remember(featureFlags.serviceRepairEnabled) {
-            buildList {
-                add(NavTab(AppPage.HOME, "Home", Icons.Filled.Home))
-                add(NavTab(AppPage.SHOP, "Shop", Icons.Filled.Storefront))
-                if (featureFlags.serviceRepairEnabled) {
-                    add(NavTab(AppPage.SERVICE, "Repair", Icons.Filled.Build))
-                }
-                add(NavTab(AppPage.ORDERS, "Orders", Icons.Filled.LocalShipping))
-                add(NavTab(AppPage.ACCOUNT, "Account", Icons.Filled.Person))
-            }
+        val navTabs = remember {
+            listOf(
+                NavTab(AppPage.HOME, "Home", Icons.Filled.Home),
+                NavTab(AppPage.SHOP, "Shop", Icons.Filled.Storefront),
+                NavTab(AppPage.ORDERS, "Orders", Icons.Filled.LocalShipping),
+                NavTab(AppPage.ACCOUNT, "Account", Icons.Filled.Person)
+            )
         }
 
         val isTopLevelTab = state.currentPage in navTabs.map { it.page }
         val showTopHeader = isTopLevelTab
-        val showFloatingCart = state.cartCount > 0 && state.currentPage in listOf(AppPage.HOME, AppPage.SHOP, AppPage.SERVICE, AppPage.ORDERS)
+        val showFloatingCart = state.cartCount > 0 && state.currentPage in listOf(AppPage.HOME, AppPage.SHOP, AppPage.ORDERS)
 
         BackHandler(
             enabled = state.currentPage != AppPage.HOME ||
@@ -760,17 +860,11 @@ private fun StoreHost(
                                             wishlistEnabled = featureFlags.wishlistEnabled
                                         )
 
-                                        AppPage.SERVICE -> ServiceScreen(
-                                            state = state,
-                                            onCreateTicket = { name, phone, email, model, serial, issue, priority, cb ->
-                                                viewModel.submitServiceTicket(name, phone, email, model, serial, issue, priority, cb)
-                                            }
-                                        )
-
                                         AppPage.ORDERS -> OrderTrackingScreen(
                                             state = state,
                                             onOpenInvoice = { viewModel.openInvoice(it) },
                                             onCancelOrder = { viewModel.cancelOrder(it) },
+                                            onAcceptQuote = { viewModel.acceptQuote(it) },
                                             onRequestSignIn = {
                                                 viewModel.requestSignInPrompt("Sign in with Google to view your orders, tax invoices, and bulk quotes.")
                                             }
@@ -828,9 +922,10 @@ private fun StoreHost(
                                         AppPage.CHECKOUT -> CheckoutScreen(
                                             state = state,
                                             onBack = { viewModel.navigateBack() },
-                                            onPlaceOrder = { n, e, ph, a, c, pin, pay, note ->
-                                                viewModel.placeOrder(n, e, ph, a, c, pin, pay, note)
-                                            }
+                                            onPlaceOrder = { n, e, ph, a, c, pin, pay, note, gstin ->
+                                                viewModel.placeOrder(n, e, ph, a, c, pin, pay, note, gstin)
+                                            },
+                                            onRequestCurrentLocation = onRequestCurrentLocation
                                         )
 
                                         AppPage.ORDER_CONFIRMATION -> {

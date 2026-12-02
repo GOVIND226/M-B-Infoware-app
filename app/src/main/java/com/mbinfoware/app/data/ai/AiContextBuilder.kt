@@ -8,7 +8,7 @@ import com.mbinfoware.app.data.model.FaqItem
 import com.mbinfoware.app.data.model.OrderRecord
 import com.mbinfoware.app.data.model.Product
 import com.mbinfoware.app.data.model.QuoteRequest
-import com.mbinfoware.app.data.model.ServiceTicket
+import com.mbinfoware.app.data.model.ServiceAreaConfig
 import com.mbinfoware.app.ui.viewmodel.StoreUiState
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -20,7 +20,6 @@ enum class AiIntent {
     PRODUCT_CATALOG,
     PRODUCT_SPECS_OR_COMPARE,
     ORDER_INQUIRY,
-    REPAIR_SERVICE,
     CART_CHECKOUT,
     QUOTE_INQUIRY
 }
@@ -48,7 +47,6 @@ object AiContextBuilder {
     const val MAX_BROAD_CATALOG_PRODUCTS: Int = 8
     const val MAX_FAQS: Int = 3
     const val MAX_ORDERS: Int = 5
-    const val MAX_TICKETS: Int = 5
     const val MAX_QUOTES: Int = 3
 
     private val THREAD_LOCAL_DATE_FORMAT = ThreadLocal.withInitial {
@@ -68,6 +66,8 @@ object AiContextBuilder {
         "payment", "cod", "cash", "upi", "card", "gst", "tax", "invoice", "shipping", "delivery",
         "dispatch", "express", "free", "policy", "warranty", "genuine", "original", "sign",
         "login", "account", "privacy", "surendranagar", "storefront", "pickup", "counter",
+        "pincode", "pincodes", "deliver", "area", "areas", "village", "villages", "wadhwan",
+        "ratanpar", "joravarnagar", "gidc", "city", "cities",
         // Hindi / Hinglish
         "dukan", "samay", "kab", "khulta", "pata", "kidhar", "kahan", "bhugtan", "paise",
         "दुकान", "समय", "पता", "कहां", "पेमेंट", "कैश", "डिलीवरी", "शिपिंग",
@@ -111,14 +111,6 @@ object AiContextBuilder {
         "ऑर्डर", "आर्डर", "ट्रैक", "स्टेटस", "बिल", "ઓર્ડર", "ટ્રેક", "સ્ટેટસ", "બિલ"
     )
 
-    private val REPAIR_KEYWORDS = setOf(
-        "repair", "repairs", "service", "servicing", "ticket", "tickets", "fix", "broken",
-        "issue", "problem", "jam", "jamming", "paper", "error", "not", "working", "technician",
-        "maintenance", "srv", "head", "nozzle", "drum", "pickup", "drop",
-        // Hindi / Gujarati
-        "kharab", "thik", "marammat", "रिपेयर", "सर्विस", "खराब", "ટિકિટ", "રિપેર", "સર્વિસ", "ખરાબ"
-    )
-
     private val CART_KEYWORDS = setOf(
         "cart", "bag", "basket", "checkout", "subtotal", "grand", "total", "checkout",
         // Hindi / Gujarati
@@ -150,7 +142,6 @@ object AiContextBuilder {
 
         // Isolate customer-scoped records strictly to currentUserId (fail-closed when blank).
         val scopedOrders = scopeOrders(state.orders, currentUserId)
-        val scopedTickets = scopeTickets(state.serviceTickets, currentUserId)
         val scopedQuotes = scopeQuotes(state.quotes, currentUserId)
         val scopedProfile = if (currentUserId.isBlank()) {
             null
@@ -166,7 +157,7 @@ object AiContextBuilder {
                 if (customerFirstName != null) {
                     appendLine("Customer: $customerFirstName")
                 }
-                appendLine("Catalog: ${state.products.size} live items (Printers, Toner & Ink, Accessories) + Printer Repair.")
+                appendLine("Catalog: ${state.products.size} live items (Printers, Toner & Ink, Accessories) & Bulk B2B Quotes.")
             }.trimEnd()
             return AiBuiltContext(
                 contextText = text,
@@ -179,7 +170,10 @@ object AiContextBuilder {
         val contextBuilder = StringBuilder(1024)
 
         // 1. Always include compact store header (~260 chars).
-        contextBuilder.appendStoreHeader(compact = AiIntent.STORE_INFO_OR_POLICY !in intents)
+        contextBuilder.appendStoreHeader(
+            compact = AiIntent.STORE_INFO_OR_POLICY !in intents,
+            serviceAreaConfig = state.serviceAreaConfig
+        )
 
         // 2. Relevant products (compact or detailed depending on intent).
         if (AiIntent.PRODUCT_CATALOG in intents || AiIntent.PRODUCT_SPECS_OR_COMPARE in intents) {
@@ -208,8 +202,8 @@ object AiContextBuilder {
             }
         }
 
-        // 3. Matching FAQs only when store/policy/repair/quote info is relevant.
-        if (AiIntent.STORE_INFO_OR_POLICY in intents || AiIntent.REPAIR_SERVICE in intents || AiIntent.QUOTE_INQUIRY in intents) {
+        // 3. Matching FAQs only when store/policy/quote info is relevant.
+        if (AiIntent.STORE_INFO_OR_POLICY in intents || AiIntent.QUOTE_INQUIRY in intents) {
             val relevantFaqs = selectRelevantFaqs(questionTokens, intents)
             if (relevantFaqs.isNotEmpty()) {
                 contextBuilder.appendLine()
@@ -222,10 +216,9 @@ object AiContextBuilder {
 
         // 4. Customer-specific sections ONLY when asked (or scoped compactly).
         val needsCustomerSection = AiIntent.ORDER_INQUIRY in intents ||
-            AiIntent.REPAIR_SERVICE in intents ||
             AiIntent.CART_CHECKOUT in intents ||
             AiIntent.QUOTE_INQUIRY in intents ||
-            (AiIntent.STORE_INFO_OR_POLICY in intents && questionTokens.any { it in setOf("address", "delivery", "account", "profile") })
+            (AiIntent.STORE_INFO_OR_POLICY in intents && questionTokens.any { it in setOf("address", "delivery", "pincode", "account", "profile") })
 
         if (needsCustomerSection) {
             contextBuilder.appendLine()
@@ -236,7 +229,7 @@ object AiContextBuilder {
                 state.primaryAddress?.let { addr ->
                     contextBuilder.appendLine("Default Address: ${addr.label} - ${addr.street}, ${addr.city} ${addr.pincode}")
                 } ?: contextBuilder.appendLine("Default Address: Not saved yet (Account -> Manage Profile).")
-            } else if (AiIntent.STORE_INFO_OR_POLICY in intents && questionTokens.any { it in setOf("address", "delivery") }) {
+            } else if (AiIntent.STORE_INFO_OR_POLICY in intents && questionTokens.any { it in setOf("address", "delivery", "pincode") }) {
                 state.primaryAddress?.let { addr ->
                     contextBuilder.appendLine("Delivery Area: ${addr.city} (${addr.pincode})")
                 } ?: contextBuilder.appendLine("Delivery Area: Not saved yet.")
@@ -248,10 +241,6 @@ object AiContextBuilder {
 
             if (AiIntent.ORDER_INQUIRY in intents) {
                 contextBuilder.appendOrderSummary(scopedOrders, cleanQuestion)
-            }
-
-            if (AiIntent.REPAIR_SERVICE in intents) {
-                contextBuilder.appendTicketSummary(scopedTickets, cleanQuestion)
             }
 
             if (AiIntent.QUOTE_INQUIRY in intents) {
@@ -278,26 +267,23 @@ object AiContextBuilder {
         val hasStoreInfo = matchesAnyKeyword(tokens, STORE_INFO_KEYWORDS)
         val hasSpecsOrCompare = matchesAnyKeyword(tokens, SPECS_OR_COMPARE_KEYWORDS) ||
             lower.contains("compare") || lower.contains(" vs ")
-        val hasRepair = matchesAnyKeyword(tokens, REPAIR_KEYWORDS) || lower.contains("srv-")
         val hasCart = matchesAnyKeyword(tokens, CART_KEYWORDS)
         val hasQuote = matchesAnyKeyword(tokens, QUOTE_KEYWORDS)
 
-        // Shopping cues distinguish buying/pricing a printer from repairing an existing printer.
         val hasShoppingCue = matchesAnyKeyword(tokens, SHOPPING_CUES) ||
             hasSpecsOrCompare ||
             extractBudgetRupees(lower) != null
-        val rawProductMatch = matchesAnyKeyword(tokens, PRODUCT_KEYWORDS) || hasShoppingCue
-        val hasProduct = rawProductMatch && (!hasRepair || hasShoppingCue)
+        val hasProduct = matchesAnyKeyword(tokens, PRODUCT_KEYWORDS) || hasShoppingCue
 
         val hasPersonalCue = tokens.any { it in setOf("my", "mine", "latest", "recent", "last", "mera", "meri", "મારો", "મારા", "मेरा", "मेरी") }
         val explicitOrderTerm = matchesAnyKeyword(
             tokens,
             setOf("order", "orders", "ordered", "track", "tracking", "shipment", "shipped", "delivered", "cancel", "cancelled", "mbi", "ऑर्डर", "आर्डर", "ट्रैक", "ઓર્ડર", "ટ્રેક")
-        ) || lower.contains("mbi-")
+        ) || lower.contains("mbi-") || lower.contains("ord-")
         val personalInvoiceOrStatus = hasPersonalCue && matchesAnyKeyword(
             tokens,
             setOf("invoice", "bill", "receipt", "status", "delivery", "स्टेटस", "बिल", "સ્ટેટસ", "બિલ")
-        ) && !hasRepair
+        )
 
         if (hasStoreInfo) result.add(AiIntent.STORE_INFO_OR_POLICY)
         if (hasProduct) result.add(AiIntent.PRODUCT_CATALOG)
@@ -305,7 +291,6 @@ object AiContextBuilder {
         if (explicitOrderTerm || personalInvoiceOrStatus) {
             result.add(AiIntent.ORDER_INQUIRY)
         }
-        if (hasRepair) result.add(AiIntent.REPAIR_SERVICE)
         if (hasCart) result.add(AiIntent.CART_CHECKOUT)
         if (hasQuote) result.add(AiIntent.QUOTE_INQUIRY)
 
@@ -326,7 +311,6 @@ object AiContextBuilder {
                     val prevTokens = tokenize(recent.joinToString(" ") { it.text })
                     if (matchesAnyKeyword(prevTokens, PRODUCT_KEYWORDS)) result.add(AiIntent.PRODUCT_CATALOG)
                     if (matchesAnyKeyword(prevTokens, ORDER_KEYWORDS)) result.add(AiIntent.ORDER_INQUIRY)
-                    if (matchesAnyKeyword(prevTokens, REPAIR_KEYWORDS)) result.add(AiIntent.REPAIR_SERVICE)
                     if (matchesAnyKeyword(prevTokens, CART_KEYWORDS)) result.add(AiIntent.CART_CHECKOUT)
                 }
             }
@@ -513,7 +497,6 @@ object AiContextBuilder {
         val scored = FaqCatalog.items.map { faq ->
             val faqTokens = tokenize("${faq.category} ${faq.question} ${faq.answer}")
             var score = tokens.count { it.length >= 3 && it in faqTokens } * 10
-            if (AiIntent.REPAIR_SERVICE in intents && faq.category.contains("Service", ignoreCase = true)) score += 25
             if (AiIntent.QUOTE_INQUIRY in intents && faq.category.contains("Quote", ignoreCase = true)) score += 25
             if (AiIntent.ORDER_INQUIRY in intents && faq.category.contains("Orders", ignoreCase = true)) score += 15
             faq to score
@@ -531,13 +514,22 @@ object AiContextBuilder {
         }
     }
 
-    private fun StringBuilder.appendStoreHeader(compact: Boolean) {
+    private fun StringBuilder.appendStoreHeader(
+        compact: Boolean,
+        serviceAreaConfig: ServiceAreaConfig = ServiceAreaConfig.DEFAULT
+    ) {
+        val areasText = if (serviceAreaConfig.strictZoneLock) {
+            "Active Delivery Pincodes: ${serviceAreaConfig.activePincodesSummary()} (${serviceAreaConfig.activeAreasSummary()}); outside pincodes can enquire via WhatsApp ${BusinessInfo.PHONE_DISPLAY}."
+        } else {
+            "Delivery: Express Surendranagar local dispatch + Gujarat/Pan-India courier."
+        }
         appendLine("=== M B INFOWARE STORE ===")
         appendLine("Store: ${BusinessInfo.NAME} (Est. ${BusinessInfo.ESTABLISHED}) | ${BusinessInfo.ADDRESS_SHORT} | Phone/WhatsApp: ${BusinessInfo.PHONE_DISPLAY}")
-        appendLine("Hours: ${BusinessInfo.HOURS} | Payment: Cash on Delivery ONLY | Tax/Shipping: Listed prices include 18% GST; Free shipping >= ₹5,000 taxable value else ₹149; 25-min Surendranagar express dispatch.")
+        appendLine("Hours: ${BusinessInfo.HOURS} | Payment: Cash on Delivery ONLY | Tax/Shipping: Listed prices include 18% GST; Free shipping >= ₹5,000 taxable value else ₹149.")
+        appendLine(areasText)
         if (!compact) {
             appendLine("Full Address: ${BusinessInfo.ADDRESS_FULL} | Email: ${BusinessInfo.EMAIL}")
-            appendLine("Printer Repair: HP, Canon, Epson, Brother, Samsung ink-tank & laser printers (bookable in Repair tab).")
+            appendLine("Note: In-app printer repair booking is not offered; direct technical inquiries to ${BusinessInfo.PHONE_DISPLAY}.")
         }
     }
 
@@ -590,22 +582,6 @@ object AiContextBuilder {
         }
     }
 
-    private fun StringBuilder.appendTicketSummary(tickets: List<ServiceTicket>, cleanQuestion: String) {
-        if (tickets.isEmpty()) {
-            appendLine("Repair Tickets: None submitted yet (can book in the Repair tab).")
-            return
-        }
-        val lower = cleanQuestion.lowercase(Locale.ROOT)
-        val matched = tickets.filter { it.ticketNumber.isNotBlank() && lower.contains(it.ticketNumber.lowercase(Locale.ROOT)) }
-        val selected = if (matched.isNotEmpty()) matched else tickets.take(MAX_TICKETS)
-        appendLine("Repair Tickets (${tickets.size} total, showing ${selected.size}):")
-        selected.forEach { t ->
-            appendLine(
-                "- ${t.ticketNumber} | Device: ${t.deviceModel} | Status: ${t.status} | Priority: ${t.priority} | Issue: ${t.issueDescription.take(90)}"
-            )
-        }
-    }
-
     private fun StringBuilder.appendQuoteSummary(quotes: List<QuoteRequest>) {
         if (quotes.isEmpty()) {
             appendLine("Bulk Quotes: None requested yet.")
@@ -620,11 +596,6 @@ object AiContextBuilder {
     private fun scopeOrders(orders: List<OrderRecord>, currentUserId: String): List<OrderRecord> {
         if (currentUserId.isBlank()) return emptyList()
         return orders.filter { it.userId.isNotBlank() && it.userId == currentUserId }
-    }
-
-    private fun scopeTickets(tickets: List<ServiceTicket>, currentUserId: String): List<ServiceTicket> {
-        if (currentUserId.isBlank()) return emptyList()
-        return tickets.filter { it.userId.isNotBlank() && it.userId == currentUserId }
     }
 
     private fun scopeQuotes(quotes: List<QuoteRequest>, currentUserId: String): List<QuoteRequest> {

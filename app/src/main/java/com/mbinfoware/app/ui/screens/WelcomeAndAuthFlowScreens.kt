@@ -42,7 +42,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Info
@@ -322,8 +321,8 @@ fun WelcomeLandingScreen(
                     WelcomeHighlightDivider()
                     WelcomeServiceHighlightItem(
                         visible = showPillar3,
-                        icon = Icons.Filled.Build,
-                        label = stringResource(R.string.welcome_pillar_repair),
+                        icon = Icons.Outlined.VerifiedUser,
+                        label = stringResource(R.string.welcome_pillar_b2b),
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -1218,19 +1217,19 @@ private fun LegalDocumentSheetContent(
             LegalDocumentType.TERMS -> listOf(
                 "1. GST-Inclusive Pricing & Delivery Fees" to
                     "All product prices shown in ${BusinessInfo.NAME} are in Indian Rupees (₹) and already include 18% GST (9% CGST + 9% SGST). Orders ≥ ₹5,000 taxable value receive FREE delivery; smaller orders include ₹149 shipping. Payment is Cash on Delivery.",
-                "2. Express Surendranagar Dispatch & Courier" to
-                    "Express 25–30 minute local delivery applies across Surendranagar & Wadhwan pincodes (363001, 363002, 363030, 363035) Monday–Saturday, 10:00 AM–7:00 PM. Outside pincodes ship via standard courier.",
-                "3. Repair Services & OEM Warranties" to
-                    "Service tickets booked through the app are inspected by certified technicians. Genuine OEM products carry official manufacturer warranties.",
+                "2. Active Surendranagar Delivery Zones" to
+                    "Express 25–45 minute local delivery covers Surendranagar (363001), Surendranagar GIDC (363002), Ratanpar & Joravarnagar (363020), Wadhwan (363030), and Wadhwan GIDC (363035) Monday–Saturday, 10:00 AM–7:00 PM. Outside pincodes can enquire via WhatsApp.",
+                "3. Bulk B2B Quotes & OEM Warranties" to
+                    "Custom bulk quotes are available for offices, schools, and GIDC industries. Genuine OEM products carry official manufacturer warranties.",
                 "4. AI Store Assistant Disclaimer" to
                     "AI Assistant replies help you browse and compare products. Final prices and stock at Checkout are authoritative, and any AI response can be flagged directly in-chat."
             )
 
             LegalDocumentType.PRIVACY -> listOf(
                 "1. Information We Collect" to
-                    "When you sign in with Google, we receive your name, email address, and Google account identifier to create your ${BusinessInfo.NAME} profile. Delivery phone numbers, addresses, orders, repair tickets, bulk quotes, and store assistant chats are stored securely in Cloud Firestore.",
+                    "When you sign in with Google, we receive your name, email address, and Google account identifier to create your ${BusinessInfo.NAME} profile. Delivery phone numbers, addresses, orders, bulk quotes, and store assistant chats are stored securely in Cloud Firestore.",
                 "2. How We Use Your Data & AI Processing" to
-                    "Your data is used strictly to fulfill orders, issue GST-inclusive bills, coordinate repair services, and ground our AI Store Assistant via Google Firebase AI Logic. We never sell or share your personal details with advertisers.",
+                    "Your data is used strictly to fulfill orders, issue GST-inclusive bills, respond to bulk quotes, and ground our AI Store Assistant via Google Firebase AI Logic. We never sell or share your personal details with advertisers.",
                 "3. Security & Sign-Out Cache Wipe" to
                     "Data is encrypted in transit over HTTPS/TLS with strict per-user access isolation. Signing out clears cached personal data from this device.",
                 "4. Account & Data Deletion" to

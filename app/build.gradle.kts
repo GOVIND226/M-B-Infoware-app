@@ -4,6 +4,7 @@ plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.google.services)
+    alias(libs.plugins.firebase.crashlytics)
 }
 
 val keystorePropertiesFile = rootProject.file("keystore.properties")
@@ -115,15 +116,18 @@ dependencies {
     implementation(libs.androidx.material3)
     implementation(libs.androidx.material.icons.extended)
 
-    // Firebase Cloud Database, Google Auth, Functions, AI Logic & App Check
+    // Firebase Cloud Database, Google Auth, Functions, Messaging, Crashlytics, AI Logic & App Check
     implementation(platform(libs.firebase.bom))
     implementation(libs.firebase.firestore)
     implementation(libs.firebase.auth)
     implementation(libs.firebase.functions)
+    implementation(libs.firebase.messaging)
+    implementation(libs.firebase.crashlytics)
     implementation(libs.firebase.ai)
     implementation(libs.firebase.appcheck.playintegrity)
     implementation(libs.firebase.appcheck.recaptcha)
     debugImplementation(libs.firebase.appcheck.debug)
+    implementation(libs.play.app.update.ktx)
 
     implementation(libs.androidx.credentials)
     implementation(libs.androidx.credentials.play.services)

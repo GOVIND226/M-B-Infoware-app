@@ -3,6 +3,7 @@ package com.mbinfoware.app.data.firebase
 import android.util.Log
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
+import com.google.firebase.crashlytics.FirebaseCrashlytics
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.mbinfoware.app.BuildConfig
 import kotlinx.coroutines.CancellationException
@@ -51,5 +52,17 @@ fun handleFirestoreError(
     } else {
         Log.w("FirestoreError", "Firestore op=${operationType.value} col=$collectionPrefix code=$firestoreCode")
     }
+
+    // Report PII-scrubbed diagnostic context to Firebase Crashlytics (safe no-op in JVM unit tests)
+    runCatching {
+        val crashlytics = FirebaseCrashlytics.getInstance()
+        crashlytics.setCustomKey("last_firestore_op", operationType.value)
+        crashlytics.setCustomKey("last_firestore_collection", collectionPrefix)
+        crashlytics.setCustomKey("last_firestore_code", firestoreCode)
+        crashlytics.recordException(
+            RuntimeException("Firestore ${operationType.value} failed on $collectionPrefix [$firestoreCode]")
+        )
+    }
+
     return jsonString
 }

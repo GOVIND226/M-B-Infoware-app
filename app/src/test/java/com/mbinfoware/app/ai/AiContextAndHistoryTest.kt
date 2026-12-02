@@ -15,7 +15,6 @@ import com.mbinfoware.app.data.model.OrderRecord
 import com.mbinfoware.app.data.model.Product
 import com.mbinfoware.app.data.model.QuoteRequest
 import com.mbinfoware.app.data.model.SavedAddress
-import com.mbinfoware.app.data.model.ServiceTicket
 import com.mbinfoware.app.data.model.UserProfile
 import com.mbinfoware.app.data.model.buildProductSearchTokens
 import com.mbinfoware.app.ui.viewmodel.StoreUiState
@@ -72,17 +71,6 @@ class AiContextAndHistoryTest {
                     itemsCount = 1L,
                     itemsSummary = "Canon PIXMA G3000 All-in-One x1",
                     createdAt = Timestamp(Date(1730000000000L))
-                )
-            ),
-            serviceTickets = listOf(
-                ServiceTicket(
-                    id = "tkt_1",
-                    userId = userId,
-                    ticketNumber = "SRV-2026-501",
-                    deviceModel = "Canon PIXMA G3000",
-                    issueDescription = "Paper feed roller slipping on thick sheets",
-                    priority = "Urgent",
-                    status = "In Progress"
                 )
             ),
             quotes = listOf(
@@ -174,14 +162,14 @@ class AiContextAndHistoryTest {
     }
 
     @Test
-    fun repairTrackingInquiryIncludesTicketsAndRepairBrands() {
+    fun deliveryCoverageInquiryIncludesActiveSurendranagarPincodesAndAreas() {
         val state = sampleState()
-        val built = AiContextBuilder.buildContext("What is the status of my printer repair ticket SRV-2026-501?", emptyList(), state, "user_a")
+        val built = AiContextBuilder.buildContext("Do you deliver to pincode 363020 in Ratanpar?", emptyList(), state, "user_a")
 
-        assertTrue(AiIntent.REPAIR_SERVICE in built.intents)
-        assertTrue(built.contextText.contains("SRV-2026-501"))
-        assertTrue(built.contextText.contains("In Progress"))
-        assertTrue(built.contextText.contains("Paper feed roller"))
+        assertTrue(AiIntent.STORE_INFO_OR_POLICY in built.intents)
+        assertTrue(built.contextText.contains("363020"))
+        assertTrue(built.contextText.contains("Ratanpar & Joravarnagar"))
+        assertTrue(built.contextText.contains("363002"))
     }
 
     @Test
@@ -216,9 +204,9 @@ class AiContextAndHistoryTest {
         assertTrue(AiIntent.PRODUCT_CATALOG in hindiProduct.intents)
         assertTrue(hindiProduct.matchedProductCount >= 1)
 
-        val hinglishRepair = AiContextBuilder.buildContext("mera printer kharab hai repair kaise book karu?", emptyList(), state, "user_a")
-        assertTrue(AiIntent.REPAIR_SERVICE in hinglishRepair.intents)
-        assertTrue(hinglishRepair.contextText.contains("SRV-2026-501"))
+        val hinglishDelivery = AiContextBuilder.buildContext("wadhwan pincode 363030 me delivery hoti hai?", emptyList(), state, "user_a")
+        assertTrue(AiIntent.STORE_INFO_OR_POLICY in hinglishDelivery.intents)
+        assertTrue(hinglishDelivery.contextText.contains("363030"))
     }
 
     @Test
@@ -248,10 +236,6 @@ class AiContextAndHistoryTest {
                 OrderRecord(id = "o_a", userId = "user_a", orderNumber = "MBI-USER-A-SECRET", status = "Placed", total = 9999L),
                 OrderRecord(id = "o_b", userId = "user_b", orderNumber = "MBI-USER-B-OWN", status = "Delivered", total = 4450L)
             ),
-            serviceTickets = listOf(
-                ServiceTicket(id = "t_a", userId = "user_a", ticketNumber = "SRV-USER-A-SECRET", deviceModel = "Secret Printer", status = "Open"),
-                ServiceTicket(id = "t_b", userId = "user_b", ticketNumber = "SRV-USER-B-OWN", deviceModel = "HP 1020", status = "Closed")
-            ),
             quotes = listOf(
                 QuoteRequest(id = "q_a", userId = "user_a", productName = "User A Secret Quote", quantity = 50L, status = "Pending"),
                 QuoteRequest(id = "q_b", userId = "user_b", productName = "User B Quote", quantity = 3L, status = "Approved")
@@ -259,7 +243,7 @@ class AiContextAndHistoryTest {
         )
 
         val built = AiContextBuilder.buildContext(
-            userQuestion = "Check my orders, repair tickets, and bulk quotes",
+            userQuestion = "Check my orders and bulk quotes",
             history = emptyList(),
             state = contaminatedState,
             currentUserId = "user_b"
@@ -267,12 +251,10 @@ class AiContextAndHistoryTest {
 
         // User B's records are included
         assertTrue(built.contextText.contains("MBI-USER-B-OWN"))
-        assertTrue(built.contextText.contains("SRV-USER-B-OWN"))
         assertTrue(built.contextText.contains("User B Quote"))
 
         // User A's records and name MUST NEVER leak into User B's context
         assertFalse(built.contextText.contains("MBI-USER-A-SECRET"))
-        assertFalse(built.contextText.contains("SRV-USER-A-SECRET"))
         assertFalse(built.contextText.contains("User A Secret Quote"))
         assertFalse(built.contextText.contains("Aarav Patel"))
     }

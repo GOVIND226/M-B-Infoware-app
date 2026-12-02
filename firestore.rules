@@ -34,7 +34,7 @@ service cloud.firestore {
       return ts is timestamp && ts <= request.time;
     }
 
-    // Zero-read admin verification for list queries (bootstrap email or Firebase Custom Claim `admin: true`).
+    // Zero-read Owner check for list/get queries (bootstrap email, `admin: true`, or `role: 'OWNER'`).
     function isVerifiedBootstrapAdmin() {
       return isSignedIn() &&
              'email_verified' in request.auth.token &&
@@ -45,13 +45,67 @@ service cloud.firestore {
              );
     }
 
-    // Full admin check for single-document operations (bootstrap/claim admin or trusted /admins registry).
+    function hasActiveOwnerClaim() {
+      return isSignedIn() &&
+             'role' in request.auth.token &&
+             request.auth.token.role == 'OWNER' &&
+             'staffActive' in request.auth.token &&
+             request.auth.token.staffActive == true;
+    }
+
+    function hasActiveEmployeeClaim() {
+      return isSignedIn() &&
+             'role' in request.auth.token &&
+             request.auth.token.role == 'EMPLOYEE' &&
+             'staffActive' in request.auth.token &&
+             request.auth.token.staffActive == true;
+    }
+
+    // Zero-read Owner token check for list queries
+    function isStoreOwnerToken() {
+      return isVerifiedBootstrapAdmin() || hasActiveOwnerClaim();
+    }
+
+    // Ultra-compact Owner check (~16 expressions) for expression-heavy /app_config/published batches
+    function isStoreOwnerLean() {
+      return request.auth != null &&
+             request.auth.token.get('role', 'OWNER') != 'EMPLOYEE' &&
+             request.auth.token.email_verified == true &&
+             (
+               request.auth.token.email == 'patadiagovind07@gmail.com' ||
+               exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+             );
+    }
+
+    function isCoOwnerAdminData(adminData) {
+      return (!('active' in adminData) || adminData.active == true) &&
+             (!('role' in adminData) || adminData.role == 'OWNER');
+    }
+
+    // Single-document Owner check (supports token claims + verified co-owner entries in /admins where role != 'EMPLOYEE')
+    function isStoreOwner() {
+      return isStoreOwnerToken() ||
+             (isSignedIn() &&
+              !hasActiveEmployeeClaim() &&
+              request.auth.token.email_verified == true &&
+              exists(/databases/$(database)/documents/admins/$(request.auth.uid)) &&
+              isCoOwnerAdminData(get(/databases/$(database)/documents/admins/$(request.auth.uid)).data));
+    }
+
+    // Zero-read operational staff guard (Products, Orders, Quotations, Contacts)
+    function isStaffOrOwner() {
+      return isStoreOwnerToken() || hasActiveEmployeeClaim();
+    }
+
+    // Operational admin check for single-document operations (token claims or trusted /admins registry).
     function isAdmin() {
-      return isVerifiedBootstrapAdmin() ||
+      return isStaffOrOwner() ||
              (isSignedIn() &&
               'email_verified' in request.auth.token &&
               request.auth.token.email_verified == true &&
-              exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+              exists(/databases/$(database)/documents/admins/$(request.auth.uid)) &&
+              (!('active' in get(/databases/$(database)/documents/admins/$(request.auth.uid)).data) ||
+               get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.active == true));
     }
 
     // --- ENTITY VALIDATION BLUEPRINTS (ANTI-UPDATE-GAP) ---
@@ -59,6 +113,7 @@ service cloud.firestore {
     function isValidProduct(data) {
       return data.name is string && data.name.size() >= 2 && data.name.size() <= 120 &&
              (!('nameLower' in data) || (data.nameLower is string && data.nameLower.size() >= 2 && data.nameLower.size() <= 120)) &&
+             (!('brand' in data) || (data.brand is string && data.brand.size() <= 60)) &&
              data.sku is string && data.sku.size() >= 2 && data.sku.size() <= 40 &&
              data.category is string && data.category in ['Printers', 'Accessories', 'Toner & Ink'] &&
              data.price is int && data.price >= 1 && data.price <= 10000000 &&
@@ -76,6 +131,7 @@ service cloud.firestore {
              data.reviewCount is int && data.reviewCount >= 0 && data.reviewCount <= 1000000 &&
              data.specs is list && data.specs.size() <= 12 && (data.specs.size() == 0 || data.specs[0] is string) &&
              (!('searchTokens' in data) || (data.searchTokens is list && data.searchTokens.size() <= 30 && (data.searchTokens.size() == 0 || data.searchTokens[0] is string))) &&
+             (!('deletedAt' in data) || data.deletedAt == null || isValidTimestamp(data.deletedAt)) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -83,6 +139,10 @@ service cloud.firestore {
     function isValidAdminMember(data) {
       return data.email is string && data.email.size() >= 5 && data.email.size() <= 120 &&
              data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+             (!('role' in data) || data.role in ['OWNER', 'EMPLOYEE']) &&
+             (!('active' in data) || data.active is bool) &&
+             (!('mustChangePassword' in data) || data.mustChangePassword is bool) &&
+             (!('updatedAt' in data) || isValidTimestamp(data.updatedAt)) &&
              isValidTimestamp(data.createdAt);
     }
 
@@ -158,6 +218,7 @@ service cloud.firestore {
              data.status is string && data.status in ['Placed', 'Processing', 'Shipped', 'Delivered', 'Cancelled'] &&
              data.paymentMethod is string && data.paymentMethod == 'Cash on Delivery' &&
              (!('deliveryNote' in data) || (data.deliveryNote is string && data.deliveryNote.size() <= 200)) &&
+             (!('customerGstin' in data) || data.customerGstin == null || (data.customerGstin is string && data.customerGstin.size() == 15 && data.customerGstin.matches('^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$'))) &&
              data.subtotal is int && data.subtotal >= 1 && data.subtotal <= 50000000 &&
              data.gst is int && data.gst >= 0 && data.gst <= 20000000 &&
              (data.subtotal * 18 - 50) <= data.gst * 100 &&
@@ -189,21 +250,6 @@ service cloud.firestore {
              isValidTimestamp(data.createdAt);
     }
 
-    function isValidServiceTicket(data) {
-      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
-             data.ticketNumber is string && data.ticketNumber.size() >= 4 && data.ticketNumber.size() <= 40 &&
-             data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 100 &&
-             data.phone is string && data.phone.size() >= 6 && data.phone.size() <= 25 &&
-             data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
-             data.deviceModel is string && data.deviceModel.size() >= 2 && data.deviceModel.size() <= 120 &&
-             (!('serialNumber' in data) || (data.serialNumber is string && data.serialNumber.size() <= 80)) &&
-             data.issueDescription is string && data.issueDescription.size() >= 5 && data.issueDescription.size() <= 1200 &&
-             data.priority is string && data.priority in ['Standard', 'Urgent', 'Critical'] &&
-             data.status is string && data.status in ['Open', 'Diagnosing', 'In Repair', 'Ready', 'Resolved'] &&
-             isValidTimestamp(data.createdAt) &&
-             isValidTimestamp(data.updatedAt);
-    }
-
     function isValidQuoteRequest(data) {
       return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
              data.productId is string && isValidId(data.productId) &&
@@ -213,7 +259,10 @@ service cloud.firestore {
              data.phone is string && data.phone.size() >= 6 && data.phone.size() <= 25 &&
              data.quantity is int && data.quantity >= 1 && data.quantity <= 5000 &&
              (!('notes' in data) || (data.notes is string && data.notes.size() <= 800)) &&
-             data.status is string && data.status in ['Pending', 'Quoted', 'Closed'] &&
+             data.status is string && data.status in ['Pending follow-up', 'Contacted', 'Quote Sent', 'Accepted', 'Closed', 'Pending', 'Quoted'] &&
+             (!('quotedUnitPrice' in data) || data.quotedUnitPrice == null || (data.quotedUnitPrice is int && data.quotedUnitPrice >= 1 && data.quotedUnitPrice <= 10000000)) &&
+             (!('adminNote' in data) || data.adminNote == null || (data.adminNote is string && data.adminNote.size() <= 800)) &&
+             (!('validUntil' in data) || data.validUntil == null || (data.validUntil is string && data.validUntil.size() <= 40)) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -225,8 +274,60 @@ service cloud.firestore {
              data.phone is string && data.phone.size() >= 6 && data.phone.size() <= 25 &&
              data.subject is string && data.subject.size() >= 2 && data.subject.size() <= 120 &&
              data.message is string && data.message.size() >= 5 && data.message.size() <= 1500 &&
-             data.status is string && data.status in ['New', 'Reviewed'] &&
+             data.status is string && data.status in ['New', 'Read', 'Replied', 'Reviewed'] &&
+             (!('updatedAt' in data) || isValidTimestamp(data.updatedAt)) &&
              isValidTimestamp(data.createdAt);
+    }
+
+    function isValidFcmToken(data) {
+      return data.token is string && data.token.size() >= 20 && data.token.size() <= 4096 &&
+             data.platform is string && data.platform in ['ANDROID', 'WEB'] &&
+             (!('deviceLabel' in data) || (data.deviceLabel is string && data.deviceLabel.size() <= 120)) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidAdminAuditLog(data) {
+      return data.actorId is string && data.actorId.size() >= 1 && data.actorId.size() <= 128 &&
+             data.actorRole is string && data.actorRole in ['OWNER', 'EMPLOYEE'] &&
+             data.action is string && data.action.size() >= 2 && data.action.size() <= 80 &&
+             data.resourceType is string && data.resourceType.size() >= 2 && data.resourceType.size() <= 60 &&
+             data.resourceId is string && data.resourceId.size() >= 1 && data.resourceId.size() <= 128 &&
+             (!('metadata' in data) || (data.metadata is string && data.metadata.size() <= 1000)) &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidStoreSettings(data) {
+      return data.contactEmail is string && data.contactEmail.size() >= 3 && data.contactEmail.size() <= 160 &&
+             data.contactPhone is string && data.contactPhone.size() >= 6 && data.contactPhone.size() <= 30 &&
+             data.whatsappNumber is string && data.whatsappNumber.size() >= 6 && data.whatsappNumber.size() <= 25 &&
+             data.storeLocation is string && data.storeLocation.size() >= 5 && data.storeLocation.size() <= 300 &&
+             (!('gstin' in data) || (data.gstin is string && (data.gstin.size() == 0 || (data.gstin.size() == 15 && data.gstin.matches('^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$'))))) &&
+             (!('businessHours' in data) || (data.businessHours is string && data.businessHours.size() <= 120)) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidServiceAreaSettings(data) {
+      return data.strictZoneLock is bool &&
+             data.serviceSummaryBanner is string &&
+             data.serviceSummaryBanner.size() >= 4 &&
+             data.serviceSummaryBanner.size() <= 400 &&
+             data.allowedPincodes is list &&
+             data.allowedPincodes.size() <= 500 &&
+             (data.allowedPincodes.size() == 0 || data.allowedPincodes[0] is string) &&
+             (!('zones' in data) || (data.zones is list && data.zones.size() <= 100)) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isOrderPincodeServiceable(pincode) {
+      return pincode is string &&
+             pincode.matches('^[1-9][0-9]{5}$') &&
+             (
+               (!exists(/databases/$(database)/documents/store_settings/service_areas) &&
+                 pincode in ['363001', '363002', '363020', '363030', '363035']) ||
+               (exists(/databases/$(database)/documents/store_settings/service_areas) &&
+                 (get(/databases/$(database)/documents/store_settings/service_areas).data.strictZoneLock == false ||
+                  pincode in get(/databases/$(database)/documents/store_settings/service_areas).data.allowedPincodes))
+             );
     }
 
     function isValidProductReview(data) {
@@ -337,12 +438,12 @@ service cloud.firestore {
     }
 
     function isValidPublishedConfig(data) {
-      return data.schemaVersion is int && data.schemaVersion == 1 &&
-             data.version is int && data.version >= 1 && data.version <= 1000000 &&
+      return data.version is int && data.version >= 1 && data.version <= 1000000 &&
              data.actionType is string && data.actionType in ['PUBLISH', 'ROLLBACK'] &&
              (
                (data.actionType == 'PUBLISH' && !('rolledBackFromVersion' in data) && isValidCoreStorefrontPayload(data)) ||
                (data.actionType == 'ROLLBACK' &&
+                 data.schemaVersion == 1 &&
                  'rolledBackFromVersion' in data &&
                  data.rolledBackFromVersion is int &&
                  data.rolledBackFromVersion >= 1 &&
@@ -451,10 +552,10 @@ service cloud.firestore {
 
     // --- COLLECTION RULES ---
 
-    // 1. Storefront Catalog Products (Guest-browsable for active items; admin-only writes)
+    // 1. Storefront Catalog Products (Guest-browsable for active items; staff/owner writes)
     match /products/{productId} {
-      allow get: if isValidId(productId) && (resource.data.active == true || isAdmin());
-      allow list: if resource.data.active == true || isVerifiedBootstrapAdmin();
+      allow get: if isValidId(productId) && (resource == null || resource.data.active == true || isAdmin());
+      allow list: if resource.data.active == true || isStaffOrOwner();
 
       allow create: if isSignedIn() &&
                        isValidId(productId) &&
@@ -465,10 +566,10 @@ service cloud.firestore {
                          'createdAt', 'updatedAt'
                        ]) &&
                        incoming().keys().hasOnly([
-                         'name', 'nameLower', 'sku', 'category', 'price', 'mrp', 'stock',
+                         'name', 'nameLower', 'brand', 'sku', 'category', 'price', 'mrp', 'stock',
                          'shortSpec', 'dispatchLabel', 'description', 'imageKey', 'imageUrl',
                          'hsnCode', 'featured', 'active', 'rating', 'reviewCount', 'specs',
-                         'searchTokens', 'createdAt', 'updatedAt'
+                         'searchTokens', 'deletedAt', 'createdAt', 'updatedAt'
                        ]) &&
                        isValidProduct(incoming()) &&
                        isAdmin();
@@ -480,18 +581,18 @@ service cloud.firestore {
                        incoming().createdAt == existing().createdAt &&
                        isAdmin() &&
                        incoming().diff(existing()).affectedKeys().hasOnly([
-                         'name', 'nameLower', 'sku', 'category', 'price', 'mrp', 'stock',
+                         'name', 'nameLower', 'brand', 'sku', 'category', 'price', 'mrp', 'stock',
                          'shortSpec', 'dispatchLabel', 'description', 'imageKey', 'imageUrl',
                          'hsnCode', 'featured', 'active', 'rating', 'reviewCount', 'specs',
-                         'searchTokens', 'updatedAt'
+                         'searchTokens', 'deletedAt', 'updatedAt'
                        ]);
 
-      allow delete: if isSignedIn() && isValidId(productId) && isAdmin();
+      allow delete: if isSignedIn() && isValidId(productId) && isStoreOwner();
 
-      // 1a. Customer Product Reviews (1 review per signed-in user per product, docId == uid)
+      // 1a. Customer Product Reviews (Guest-readable; 1 review per signed-in user per product, docId == uid)
       match /reviews/{reviewId} {
-        allow get: if isSignedIn() && isValidId(productId) && isValidId(reviewId);
-        allow list: if isSignedIn() && isValidId(productId);
+        allow get: if isValidId(productId) && isValidId(reviewId);
+        allow list: if isValidId(productId);
 
         allow create: if isOwner(reviewId) &&
                          isValidId(productId) &&
@@ -516,34 +617,48 @@ service cloud.firestore {
       }
     }
 
-    // 2. Trusted Admin Registry (RBAC source of truth)
+    // 2. Trusted Admin & Employee Registry (Owner-governed; staff can read own record)
     match /admins/{adminUid} {
-      allow get: if isSignedIn() && isValidId(adminUid) && (request.auth.uid == adminUid || isAdmin());
-      allow list: if isVerifiedBootstrapAdmin();
+      allow get: if isSignedIn() && isValidId(adminUid) && (request.auth.uid == adminUid || isStoreOwner());
+      allow list: if isStoreOwnerToken();
 
       allow create: if isSignedIn() &&
                        isValidId(adminUid) &&
                        incoming().keys().hasAll(['email', 'displayName', 'createdAt']) &&
-                       incoming().keys().hasOnly(['email', 'displayName', 'createdAt']) &&
+                       incoming().keys().hasOnly(['email', 'displayName', 'role', 'active', 'mustChangePassword', 'createdAt', 'updatedAt']) &&
                        isValidAdminMember(incoming()) &&
-                       isAdmin();
+                       isStoreOwner();
 
       allow update: if isSignedIn() &&
                        resource != null &&
                        isValidId(adminUid) &&
                        incoming().keys().hasAll(['email', 'displayName', 'createdAt']) &&
-                       incoming().keys().hasOnly(['email', 'displayName', 'createdAt']) &&
+                       incoming().keys().hasOnly(['email', 'displayName', 'role', 'active', 'mustChangePassword', 'createdAt', 'updatedAt']) &&
                        incoming().createdAt == existing().createdAt &&
                        isValidAdminMember(incoming()) &&
-                       isVerifiedBootstrapAdmin();
+                       isStoreOwner();
 
-      allow delete: if isSignedIn() && isValidId(adminUid) && isVerifiedBootstrapAdmin();
+      // Prevent Owner self-deletion via client writes
+      allow delete: if isSignedIn() && isValidId(adminUid) && isStoreOwner() && request.auth.uid != adminUid;
+
+      // 2a. Staff & Owner Push Notification Tokens
+      match /fcm_tokens/{tokenId} {
+        allow get, list: if isSignedIn() && (request.auth.uid == adminUid || isStoreOwner());
+        allow create, update: if isSignedIn() &&
+                                 request.auth.uid == adminUid &&
+                                 isAdmin() &&
+                                 isValidId(tokenId) &&
+                                 incoming().keys().hasAll(['token', 'platform', 'updatedAt']) &&
+                                 incoming().keys().hasOnly(['token', 'platform', 'deviceLabel', 'updatedAt']) &&
+                                 isValidFcmToken(incoming());
+        allow delete: if isSignedIn() && (request.auth.uid == adminUid || isStoreOwner()) && isValidId(tokenId);
+      }
     }
 
-    // 3. Private Customer Profiles & Security Settings (PII strictly owner-isolated)
+    // 3. Private Customer Profiles & Security Settings (Owner-only admin access; Employees strictly denied)
     match /users/{userId} {
-      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
-      allow list: if isVerifiedBootstrapAdmin();
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isStoreOwner());
+      allow list: if isStoreOwnerToken();
 
       allow create: if isSignedIn() &&
                        isValidId(userId) &&
@@ -568,7 +683,7 @@ service cloud.firestore {
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt &&
                        (
-                         isAdmin() ||
+                         isStoreOwner() ||
                          (
                            request.auth.uid == userId &&
                            (
@@ -582,7 +697,7 @@ service cloud.firestore {
                          )
                        );
 
-      allow delete: if isOwner(userId) && isValidId(userId);
+      allow delete: if (isOwner(userId) || isStoreOwner()) && isValidId(userId);
 
       // 3a. User Saved Addresses
       match /addresses/{addressId} {
@@ -650,8 +765,8 @@ service cloud.firestore {
 
       // 3d. Append-Only Security Audit Logs (tamper-evident: no update or delete)
       match /security_logs/{logId} {
-        allow get: if isSignedIn() && isValidId(logId) && (request.auth.uid == userId || isAdmin());
-        allow list: if isOwner(userId) || isVerifiedBootstrapAdmin();
+        allow get: if isSignedIn() && isValidId(logId) && (request.auth.uid == userId || isStoreOwner());
+        allow list: if isOwner(userId) || isStoreOwnerToken();
 
         allow create: if isOwner(userId) &&
                          isValidId(logId) &&
@@ -690,12 +805,25 @@ service cloud.firestore {
 
         allow delete: if isOwner(userId) && metaId == 'clock_sync';
       }
+
+      // 3g. Owner-isolated FCM Push Notification Device Tokens
+      match /fcm_tokens/{tokenId} {
+        allow get, list: if isOwner(userId);
+
+        allow create, update: if isOwner(userId) &&
+                                 isValidId(tokenId) &&
+                                 incoming().keys().hasAll(['token', 'platform', 'updatedAt']) &&
+                                 incoming().keys().hasOnly(['token', 'platform', 'deviceLabel', 'updatedAt']) &&
+                                 isValidFcmToken(incoming());
+
+        allow delete: if isOwner(userId) && isValidId(tokenId);
+      }
     }
 
-    // 4. Orders & Immutable Order Line Items
+    // 4. Orders & Immutable Order Line Items (Operational: Owner & Employees)
     match /orders/{orderId} {
       allow get: if isSignedIn() && isValidId(orderId) && (resource.data.userId == request.auth.uid || isAdmin());
-      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isVerifiedBootstrapAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isStaffOrOwner());
 
       allow create: if isSignedIn() &&
                        isValidId(orderId) &&
@@ -709,13 +837,14 @@ service cloud.firestore {
                          'createdAt', 'updatedAt'
                        ]) &&
                        incoming().keys().hasOnly([
-                         'userId', 'orderNumber', 'status', 'paymentMethod', 'deliveryNote',
+                         'userId', 'orderNumber', 'status', 'paymentMethod', 'deliveryNote', 'customerGstin',
                          'subtotal', 'gst', 'shipping', 'total', 'itemsCount', 'itemsSummary',
                          'customerName', 'customerEmail', 'customerPhone',
                          'customerAddress', 'customerCity', 'customerPincode',
                          'createdAt', 'updatedAt'
                        ]) &&
-                       isValidOrderRecord(incoming());
+                       isValidOrderRecord(incoming()) &&
+                       isOrderPincodeServiceable(incoming().customerPincode);
 
       allow update: if isSignedIn() &&
                        resource != null &&
@@ -726,9 +855,9 @@ service cloud.firestore {
                        incoming().total == existing().total &&
                        incoming().createdAt == existing().createdAt &&
                        (
-                         // Tier 1: Admin can manage order fulfillment status
+                         // Tier 1: Staff/Owner can manage order fulfillment status
                          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
-                         // Tier 2: Owner can cancel only while order is still in non-terminal 'Placed' state
+                         // Tier 2: Customer owner can cancel only while order is still in non-terminal 'Placed' state
                          (
                            existing().userId == request.auth.uid &&
                            existing().status == 'Placed' &&
@@ -741,7 +870,7 @@ service cloud.firestore {
 
       match /items/{itemId} {
         allow get: if isSignedIn() && isValidId(orderId) && isValidId(itemId) && (resource.data.userId == request.auth.uid || isAdmin());
-        allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isVerifiedBootstrapAdmin());
+        allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isStaffOrOwner());
 
         allow create: if isSignedIn() &&
                          isValidId(orderId) &&
@@ -761,58 +890,15 @@ service cloud.firestore {
       }
     }
 
-    // 5. Printer Service Tickets
-    match /service_tickets/{ticketId} {
-      allow get: if isSignedIn() && isValidId(ticketId) && (resource.data.userId == request.auth.uid || isAdmin());
-      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isVerifiedBootstrapAdmin());
-
-      allow create: if isSignedIn() &&
-                       isValidId(ticketId) &&
-                       incoming().userId == request.auth.uid &&
-                       incoming().status == 'Open' &&
-                       incoming().keys().hasAll([
-                         'userId', 'ticketNumber', 'customerName', 'phone', 'email',
-                         'deviceModel', 'issueDescription', 'priority', 'status',
-                         'createdAt', 'updatedAt'
-                       ]) &&
-                       incoming().keys().hasOnly([
-                         'userId', 'ticketNumber', 'customerName', 'phone', 'email',
-                         'deviceModel', 'serialNumber', 'issueDescription', 'priority', 'status',
-                         'createdAt', 'updatedAt'
-                       ]) &&
-                       isValidServiceTicket(incoming());
-
-      allow update: if isSignedIn() &&
-                       resource != null &&
-                       isValidId(ticketId) &&
-                       isValidServiceTicket(incoming()) &&
-                       incoming().userId == existing().userId &&
-                       incoming().ticketNumber == existing().ticketNumber &&
-                       incoming().createdAt == existing().createdAt &&
-                       (
-                         // Tier 1: Admin can advance repair status or priority
-                         (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'priority', 'updatedAt'])) ||
-                         // Tier 2: Owner can update issue description while ticket is not in terminal 'Resolved' state
-                         (
-                           existing().userId == request.auth.uid &&
-                           existing().status != 'Resolved' &&
-                           incoming().status == existing().status &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['issueDescription', 'priority', 'updatedAt'])
-                         )
-                       );
-
-      allow delete: if false;
-    }
-
-    // 6. Custom Product Quote Requests
+    // 5. Custom Product Quote Requests (Operational: Owner & Employees; Two-Way Quote Acceptance)
     match /quotes/{quoteId} {
       allow get: if isSignedIn() && isValidId(quoteId) && (resource.data.userId == request.auth.uid || isAdmin());
-      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isVerifiedBootstrapAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isStaffOrOwner());
 
       allow create: if isSignedIn() &&
                        isValidId(quoteId) &&
                        incoming().userId == request.auth.uid &&
-                       incoming().status == 'Pending' &&
+                       incoming().status in ['Pending follow-up', 'Pending'] &&
                        incoming().keys().hasAll([
                          'userId', 'productId', 'productName', 'customerName',
                          'email', 'phone', 'quantity', 'status', 'createdAt', 'updatedAt'
@@ -829,23 +915,37 @@ service cloud.firestore {
                        isValidQuoteRequest(incoming()) &&
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt &&
-                       isAdmin() &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+                       (
+                         // Tier 1: Staff/Owner can send bulk quote price, notes, validity, and status
+                         (
+                           isAdmin() &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'status', 'quotedUnitPrice', 'adminNote', 'validUntil', 'updatedAt'
+                           ])
+                         ) ||
+                         // Tier 2: Customer can accept an offered quote without altering quotedUnitPrice
+                         (
+                           existing().userId == request.auth.uid &&
+                           existing().status in ['Quote Sent', 'Quoted'] &&
+                           incoming().status == 'Accepted' &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+                         )
+                       );
 
-      allow delete: if false;
+      allow delete: if isSignedIn() && isValidId(quoteId) && isStoreOwner();
     }
 
-    // 7. Store Contact Inquiries
+    // 7. Store Contact Inquiries (Operational: Owner & Employees)
     match /contacts/{contactId} {
       allow get: if isSignedIn() && isValidId(contactId) && (resource.data.userId == request.auth.uid || isAdmin());
-      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isVerifiedBootstrapAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isStaffOrOwner());
 
       allow create: if isSignedIn() &&
                        isValidId(contactId) &&
                        incoming().userId == request.auth.uid &&
                        incoming().status == 'New' &&
                        incoming().keys().hasAll(['userId', 'name', 'email', 'phone', 'subject', 'message', 'status', 'createdAt']) &&
-                       incoming().keys().hasOnly(['userId', 'name', 'email', 'phone', 'subject', 'message', 'status', 'createdAt']) &&
+                       incoming().keys().hasOnly(['userId', 'name', 'email', 'phone', 'subject', 'message', 'status', 'createdAt', 'updatedAt']) &&
                        isValidContactInquiry(incoming());
 
       allow update: if isSignedIn() &&
@@ -855,12 +955,12 @@ service cloud.firestore {
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt &&
                        isAdmin() &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['status']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
 
-      allow delete: if false;
+      allow delete: if isSignedIn() && isValidId(contactId) && isStoreOwner();
     }
 
-    // 8. Remote Configuration & Server-Driven UI (Published, Draft, Immutable History, Campaigns)
+    // 8. Remote Configuration & Server-Driven UI (Strictly Owner-Only Writes; Guest-Readable Published)
     match /app_config/published {
       allow get: if true;
       allow list: if false;
@@ -872,16 +972,10 @@ service cloud.firestore {
                        incoming().actionType == 'PUBLISH' &&
                        incoming().publishedByUid == request.auth.uid &&
                        isValidPublishedConfig(incoming()) &&
-                       isAdmin() &&
+                       isStoreOwnerLean() &&
                        existsAfter(/databases/$(database)/documents/app_config/published/history/v_1) &&
                        getAfter(/databases/$(database)/documents/app_config/published/history/v_1).data.version == 1;
 
-      // Subsequent publications & one-click rollbacks:
-      // - Exact key-count guard (14 for PUBLISH, 15 with rolledBackFromVersion for ROLLBACK) blocks all shadow fields
-      // - Strictly monotonic version (existing.version + 1)
-      // - Immutable createdAt and schemaVersion + affectedKeys allowlist
-      // - Atomic immutable history snapshot /history/v_{version}
-      // - Rollbacks independently verified against historical snapshot payload
       allow update: if isSignedIn() &&
                        resource != null &&
                        (
@@ -899,7 +993,7 @@ service cloud.firestore {
                          'promoBanner', 'featureFlags', 'homepageSections',
                          'publishedAt', 'updatedAt'
                        ]) &&
-                       isAdmin() &&
+                       isStoreOwnerLean() &&
                        existsAfter(/databases/$(database)/documents/app_config/published/history/$('v_' + string(incoming().version))) &&
                        getAfter(/databases/$(database)/documents/app_config/published/history/$('v_' + string(incoming().version))).data.version == incoming().version &&
                        (
@@ -914,8 +1008,8 @@ service cloud.firestore {
 
       // 8a. Immutable Publishing & Rollback History (/app_config/published/history/v_{version})
       match /history/{versionId} {
-        allow get: if isSignedIn() && isValidId(versionId) && isAdmin();
-        allow list: if isVerifiedBootstrapAdmin();
+        allow get: if isSignedIn() && isValidId(versionId) && isStoreOwnerLean();
+        allow list: if isStoreOwnerToken();
 
         allow create: if isSignedIn() &&
                          isValidId(versionId) &&
@@ -926,7 +1020,7 @@ service cloud.firestore {
                          isValidConfigHistorySnapshot(incoming()) &&
                          versionId == 'v_' + string(incoming().version) &&
                          incoming().publishedByUid == request.auth.uid &&
-                         isAdmin() &&
+                         isStoreOwnerLean() &&
                          existsAfter(/databases/$(database)/documents/app_config/published) &&
                          matchesPublishedSnapshotAfter(incoming());
 
@@ -935,8 +1029,8 @@ service cloud.firestore {
 
       // 8b. Scheduled Storefront Campaigns (/app_config/published/campaigns/{campaignId})
       match /campaigns/{campaignId} {
-        allow get: if isValidId(campaignId) && (resource.data.status == 'PUBLISHED' || isAdmin());
-        allow list: if resource.data.status == 'PUBLISHED' || isVerifiedBootstrapAdmin();
+        allow get: if isValidId(campaignId) && (resource.data.status == 'PUBLISHED' || isStoreOwner());
+        allow list: if resource.data.status == 'PUBLISHED' || isStoreOwnerToken();
 
         allow create: if isSignedIn() &&
                          isValidId(campaignId) &&
@@ -956,7 +1050,7 @@ service cloud.firestore {
                          ]) &&
                          incoming().updatedByUid == request.auth.uid &&
                          isValidStorefrontCampaign(incoming()) &&
-                         isAdmin();
+                         isStoreOwner();
 
         allow update: if isSignedIn() &&
                          resource != null &&
@@ -985,15 +1079,15 @@ service cloud.firestore {
                            'bannerBackgroundHex', 'bannerTextHex', 'applyThemeOverride',
                            'themeOverride', 'updatedByUid', 'updatedAt'
                          ]) &&
-                         isAdmin();
+                         isStoreOwner();
 
-        allow delete: if isSignedIn() && isValidId(campaignId) && isAdmin();
+        allow delete: if isSignedIn() && isValidId(campaignId) && isStoreOwner();
       }
     }
 
-    // 8c. Admin-Only Staging Draft Configuration (/app_config/draft)
+    // 8c. Owner-Only Staging Draft Configuration (/app_config/draft)
     match /app_config/draft {
-      allow get: if isSignedIn() && isAdmin();
+      allow get: if isSignedIn() && isStoreOwner();
       allow list: if false;
 
       allow create: if isSignedIn() &&
@@ -1011,7 +1105,7 @@ service cloud.firestore {
                        ]) &&
                        incoming().updatedByUid == request.auth.uid &&
                        isValidDraftConfig(incoming()) &&
-                       isAdmin();
+                       isStoreOwner();
 
       allow update: if isSignedIn() &&
                        resource != null &&
@@ -1036,28 +1130,73 @@ service cloud.firestore {
                          'theme', 'hero', 'promoBanner', 'featureFlags', 'homepageSections',
                          'updatedAt'
                        ]) &&
-                       isAdmin();
+                       isStoreOwner();
 
-      allow delete: if isSignedIn() && isAdmin();
+      allow delete: if isSignedIn() && isStoreOwner();
     }
 
     // 9. AI-Generated Content Moderation Reports (Google Play AI Policy Compliance)
     match /ai_feedback_reports/{reportId} {
-      allow get: if isSignedIn() && isValidId(reportId) && (resource.data.userId == request.auth.uid || isAdmin());
-      allow list: if isVerifiedBootstrapAdmin();
+      allow get: if isSignedIn() && isValidId(reportId) && (resource.data.userId == request.auth.uid || isStoreOwner());
+      allow list: if isStoreOwnerToken();
 
       allow create: if isSignedIn() &&
                        isValidId(reportId) &&
                        incoming().userId == request.auth.uid &&
                        incoming().keys().hasAll(['userId', 'messageId', 'reason', 'details', 'assistantExcerpt', 'createdAt']) &&
-                       incoming().keys().hasOnly(['userId', 'messageId', 'reason', 'details', 'assistantExcerpt', 'createdAt']) &&
+                       incoming().keys().hasOnly(['userId', 'messageId', 'reason', 'details', 'assistantExcerpt', 'status', 'createdAt']) &&
                        incoming().messageId is string && incoming().messageId.size() >= 1 && incoming().messageId.size() <= 128 &&
                        incoming().reason is string && incoming().reason.size() >= 3 && incoming().reason.size() <= 80 &&
                        incoming().details is string && incoming().details.size() <= 500 &&
                        incoming().assistantExcerpt is string && incoming().assistantExcerpt.size() <= 800 &&
+                       (!('status' in incoming()) || incoming().status in ['OPEN', 'REVIEWED']) &&
                        isValidTimestamp(incoming().createdAt);
 
       allow update, delete: if false;
+    }
+
+    // 10. Append-Only Administrative Audit Logs (Owner-Readable Only; Staff & Owner Append)
+    match /admin_audit_logs/{logId} {
+      allow get: if isStoreOwner();
+      allow list: if isStoreOwnerToken();
+
+      allow create: if isSignedIn() &&
+                       isValidId(logId) &&
+                       isAdmin() &&
+                       incoming().actorId == request.auth.uid &&
+                       incoming().keys().hasAll(['actorId', 'actorRole', 'action', 'resourceType', 'resourceId', 'createdAt']) &&
+                       incoming().keys().hasOnly(['actorId', 'actorRole', 'action', 'resourceType', 'resourceId', 'metadata', 'createdAt']) &&
+                       isValidAdminAuditLog(incoming());
+
+      allow update, delete: if false;
+    }
+
+    // 11. Centralized Store Contact & GST Settings (Guest-Readable; Owner-Only Writes)
+    match /store_settings/general {
+      allow get: if true;
+      allow list: if false;
+
+      allow create, update: if isSignedIn() &&
+                               isStoreOwner() &&
+                               incoming().keys().hasAll(['contactEmail', 'contactPhone', 'whatsappNumber', 'storeLocation', 'updatedAt']) &&
+                               incoming().keys().hasOnly(['contactEmail', 'contactPhone', 'whatsappNumber', 'storeLocation', 'gstin', 'businessHours', 'updatedAt']) &&
+                               isValidStoreSettings(incoming());
+
+      allow delete: if false;
+    }
+
+    // 12. Scalable Hyperlocal & Multi-City Delivery Zones (Guest-Readable; Owner-Only Writes)
+    match /store_settings/service_areas {
+      allow get: if true;
+      allow list: if false;
+
+      allow create, update: if isSignedIn() &&
+                               isStoreOwner() &&
+                               incoming().keys().hasAll(['strictZoneLock', 'serviceSummaryBanner', 'allowedPincodes', 'updatedAt']) &&
+                               incoming().keys().hasOnly(['strictZoneLock', 'serviceSummaryBanner', 'allowedPincodes', 'zones', 'updatedAt']) &&
+                               isValidServiceAreaSettings(incoming());
+
+      allow delete: if false;
     }
   }
 }

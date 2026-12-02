@@ -4,7 +4,10 @@ import com.mbinfoware.app.data.model.CartEntry
 import com.mbinfoware.app.data.model.DefaultCatalogSeeds
 import com.mbinfoware.app.data.model.DeliveryZone
 import com.mbinfoware.app.data.model.InputValidators
+import com.mbinfoware.app.data.model.PincodeServiceabilityStatus
 import com.mbinfoware.app.data.model.Product
+import com.mbinfoware.app.data.model.ServiceAreaConfig
+import com.mbinfoware.app.data.model.ServiceZoneEntry
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -82,11 +85,32 @@ class InputValidatorsAndMathTest {
     }
 
     @Test
-    fun deliveryZoneAndOptionalGstinValidators_classifyCorrectly() {
-        assertEquals(DeliveryZone.EXPRESS_LOCAL, InputValidators.classifyPincode("363002"))
-        assertEquals(DeliveryZone.EXPRESS_LOCAL, InputValidators.classifyPincode("363001"))
-        assertEquals(DeliveryZone.GUJARAT_COURIER, InputValidators.classifyPincode("380001"))
-        assertEquals(DeliveryZone.PAN_INDIA_COURIER, InputValidators.classifyPincode("400001"))
+    fun deliveryZoneAndScalableServiceAreaConfig_classifyAndExpandCitiesCorrectly() {
+        for (pin in listOf("363001", "363002", "363020", "363030", "363035")) {
+            assertEquals("Expected $pin to be EXPRESS_LOCAL", DeliveryZone.EXPRESS_LOCAL, InputValidators.classifyPincode(pin))
+            assertTrue(ServiceAreaConfig.DEFAULT.isPincodeOrderable(pin))
+        }
+        // Outside pincodes blocked when strictZoneLock == true
+        assertEquals(DeliveryZone.OUT_OF_SERVICE_AREA, InputValidators.classifyPincode("380001"))
+        assertEquals(DeliveryZone.OUT_OF_SERVICE_AREA, InputValidators.classifyPincode("400001"))
+        assertEquals(PincodeServiceabilityStatus.OUT_OF_ZONE, ServiceAreaConfig.DEFAULT.evaluatePincode("380001").status)
+
+        // Multi-city expansion via prefix ("380" for Ahmedabad) or open courier mode (strictZoneLock = false)
+        val expandedWithAhmedabad = ServiceAreaConfig.DEFAULT.copy(
+            zones = ServiceAreaConfig.DEFAULT.zones + ServiceZoneEntry(
+                id = "ahmedabad_city",
+                cityOrAreaName = "Ahmedabad",
+                pincodePrefixes = listOf("380"),
+                etaBadge = "Next-Day Courier"
+            )
+        )
+        assertTrue(expandedWithAhmedabad.isPincodeOrderable("380015"))
+        assertFalse(expandedWithAhmedabad.isPincodeOrderable("400001"))
+
+        val panIndiaOpen = ServiceAreaConfig.DEFAULT.copy(strictZoneLock = false)
+        assertEquals(DeliveryZone.GUJARAT_COURIER, InputValidators.classifyPincode("380001", panIndiaOpen))
+        assertEquals(DeliveryZone.PAN_INDIA_COURIER, InputValidators.classifyPincode("400001", panIndiaOpen))
+
         assertEquals(DeliveryZone.INVALID, InputValidators.classifyPincode("123"))
         assertEquals(DeliveryZone.INVALID, InputValidators.classifyPincode("000000"))
 
@@ -99,15 +123,27 @@ class InputValidatorsAndMathTest {
     }
 
     @Test
-    fun checkoutServiceQuoteContactValidators_enforceEnumsAndLengths() {
+    fun checkoutQuoteContactValidators_enforceEnumsServiceableZonesAndLengths() {
         assertTrue(
             InputValidators.isValidCheckoutInput(
                 customerName = "Rajesh",
                 customerEmail = "rajesh@example.com",
                 customerPhone = "9876543210",
                 customerAddress = "Shop 55, Mega Mall",
-                customerCity = "Surendranagar",
-                customerPincode = "363002",
+                customerCity = "Ratanpar",
+                customerPincode = "363020",
+                paymentMethod = "Cash on Delivery"
+            )
+        )
+        // Out-of-zone pincode blocked at checkout while strictZoneLock == true
+        assertFalse(
+            InputValidators.isValidCheckoutInput(
+                customerName = "Rajesh",
+                customerEmail = "rajesh@example.com",
+                customerPhone = "9876543210",
+                customerAddress = "CG Road",
+                customerCity = "Ahmedabad",
+                customerPincode = "380009",
                 paymentMethod = "Cash on Delivery"
             )
         )
@@ -131,49 +167,6 @@ class InputValidatorsAndMathTest {
                 customerCity = "Surendranagar",
                 customerPincode = "363002",
                 paymentMethod = "Card / NetBanking"
-            )
-        )
-
-        assertTrue(
-            InputValidators.isValidServiceTicketInput(
-                customerName = "Rajesh",
-                phone = "9876543210",
-                email = "rajesh@example.com",
-                deviceModel = "HP M1005",
-                issueDescription = "Paper jam on feeder roller",
-                priority = "Urgent",
-                serialNumber = "CNB9123456"
-            )
-        )
-        assertFalse(
-            InputValidators.isValidServiceTicketInput(
-                customerName = "Rajesh",
-                phone = "9876543210",
-                email = "rajesh@example.com",
-                deviceModel = "HP M1005",
-                issueDescription = "Paper jam on feeder roller",
-                priority = "Urgent",
-                serialNumber = "X".repeat(65)
-            )
-        )
-        assertFalse(
-            InputValidators.isValidServiceTicketInput(
-                customerName = "Rajesh",
-                phone = "9876543210",
-                email = "rajesh@example.com",
-                deviceModel = "HP M1005",
-                issueDescription = "    ",
-                priority = "Urgent"
-            )
-        )
-        assertFalse(
-            InputValidators.isValidServiceTicketInput(
-                customerName = "Rajesh",
-                phone = "9876543210",
-                email = "rajesh@example.com",
-                deviceModel = "HP M1005",
-                issueDescription = "Paper jam on feeder roller",
-                priority = "SuperUrgent"
             )
         )
 

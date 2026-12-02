@@ -53,7 +53,6 @@ object BusinessInfo {
 enum class AppPage {
     HOME,
     SHOP,
-    SERVICE,
     ORDERS,
     ACCOUNT,
     PROFILE_EDIT,
@@ -74,6 +73,7 @@ data class Product(
     @DocumentId val id: String = "",
     val name: String = "",
     val nameLower: String = "",
+    val brand: String = "",
     val sku: String = "",
     val category: String = "Printers",
     val price: Long = 0L,
@@ -91,6 +91,7 @@ data class Product(
     val reviewCount: Long = 0L,
     val specs: List<String> = emptyList(),
     val searchTokens: List<String> = emptyList(),
+    val deletedAt: Timestamp? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -103,7 +104,7 @@ data class Product(
     fun matchesSearchQuery(rawQuery: String): Boolean {
         val clean = rawQuery.trim().lowercase(Locale.ROOT)
         if (clean.isEmpty()) return true
-        val haystack = "$name $sku $category $shortSpec".lowercase(Locale.ROOT)
+        val haystack = "$name $brand $sku $category $shortSpec".lowercase(Locale.ROOT)
         val haystackCompact = haystack.replace("-", "")
         if (haystack.contains(clean) || haystackCompact.contains(clean.replace("-", ""))) return true
         val words = clean.split(Regex("[^a-z0-9]+")).filter { it.isNotBlank() }
@@ -119,10 +120,11 @@ fun buildProductSearchTokens(
     name: String,
     sku: String,
     category: String,
-    shortSpec: String = ""
+    shortSpec: String = "",
+    brand: String = ""
 ): List<String> {
     val tokens = linkedSetOf<String>()
-    val rawText = "$name $sku $category $shortSpec".lowercase(Locale.ROOT)
+    val rawText = "$name $brand $sku $category $shortSpec".lowercase(Locale.ROOT)
     val allWords = rawText
         .split(Regex("[^a-z0-9]+"))
         .filter { it.length >= 2 }
@@ -262,6 +264,7 @@ data class OrderRecord(
     val status: String = "Placed",
     val paymentMethod: String = "Cash on Delivery",
     val deliveryNote: String? = null,
+    val customerGstin: String? = null,
     val subtotal: Long = 0L,
     val gst: Long = 0L,
     val shipping: Long = 0L,
@@ -302,25 +305,6 @@ data class OrderLineItem(
 @Immutable
 @Keep
 @IgnoreExtraProperties
-data class ServiceTicket(
-    @DocumentId val id: String = "",
-    val userId: String = "",
-    val ticketNumber: String = "",
-    val customerName: String = "",
-    val phone: String = "",
-    val email: String = "",
-    val deviceModel: String = "",
-    val serialNumber: String? = null,
-    val issueDescription: String = "",
-    val priority: String = "Standard",
-    val status: String = "Open",
-    @ServerTimestamp val createdAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null
-)
-
-@Immutable
-@Keep
-@IgnoreExtraProperties
 data class QuoteRequest(
     @DocumentId val id: String = "",
     val userId: String = "",
@@ -331,10 +315,16 @@ data class QuoteRequest(
     val phone: String = "",
     val quantity: Long = 1L,
     val notes: String? = null,
-    val status: String = "Pending",
+    val status: String = "Pending follow-up",
+    val quotedUnitPrice: Long? = null,
+    val adminNote: String? = null,
+    val validUntil: String? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
-)
+) {
+    val quotedTotalPrice: Long?
+        get() = quotedUnitPrice?.takeIf { it > 0L }?.let { it * quantity.coerceAtLeast(1L) }
+}
 
 @Immutable
 @Keep
@@ -348,7 +338,22 @@ data class ContactInquiry(
     val subject: String = "",
     val message: String = "",
     val status: String = "New",
-    @ServerTimestamp val createdAt: Timestamp? = null
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Immutable
+@Keep
+@IgnoreExtraProperties
+data class StoreContactSettings(
+    @DocumentId val id: String = "general",
+    val contactEmail: String = BusinessInfo.EMAIL,
+    val contactPhone: String = BusinessInfo.PHONE_DISPLAY,
+    val whatsappNumber: String = BusinessInfo.WHATSAPP_NUMBER,
+    val storeLocation: String = BusinessInfo.ADDRESS_FULL,
+    val gstin: String = BusinessInfo.GSTIN,
+    val businessHours: String = BusinessInfo.HOURS,
+    @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
 @Immutable
@@ -537,7 +542,12 @@ object FaqCatalog {
         FaqItem(
             category = "Orders & Express Dispatch",
             question = "How fast does M B Infoware dispatch orders in Surendranagar?",
-            answer = "In-stock printers, toners, and accessories are dispatched within 25 minutes across Surendranagar & Wadhwan (pincodes 363001, 363002, 363030, 363035) from our Mega Mall store, or shipped via courier to other pincodes."
+            answer = "In-stock printers, toners, and accessories are dispatched within 25–45 minutes across Surendranagar (363001), Surendranagar GIDC (363002), Ratanpar & Joravarnagar (363020), Wadhwan (363030), and Wadhwan GIDC (363035) from our Mega Mall showroom."
+        ),
+        FaqItem(
+            category = "Orders & Express Dispatch",
+            question = "Which areas and pincodes do you currently deliver to?",
+            answer = "App checkout currently covers Surendranagar (363001), Surendranagar GIDC (363002), Ratanpar & Joravarnagar (363020), Wadhwan (363030), and Wadhwan GIDC (363035). Buyers outside these pincodes can tap 'Enquire on WhatsApp' at checkout for custom B2B or courier dispatch."
         ),
         FaqItem(
             category = "Pricing & GST Bills",
@@ -547,7 +557,7 @@ object FaqCatalog {
         FaqItem(
             category = "Account & Privacy",
             question = "Can I browse products without signing in?",
-            answer = "Yes. You can browse our full catalog, specs, and store details as a guest, and sign in with Google only when adding items to your cart, booking a repair, or checking order status."
+            answer = "Yes. You can browse our full catalog, specs, and store details as a guest, and sign in with Google only when adding items to your cart, requesting a bulk quote, or checking order status."
         ),
         FaqItem(
             category = "Account & Privacy",
@@ -555,14 +565,9 @@ object FaqCatalog {
             answer = "Open Account -> Manage Profile (or Account -> Privacy & Login Activity) and tap 'Delete Account & Data' to remove your profile, addresses, cart, wishlist, and AI chat history."
         ),
         FaqItem(
-            category = "Printer Service",
-            question = "Which printer brands do you repair?",
-            answer = "Our technicians in Surendranagar service HP, Canon, Epson, Brother, and Samsung ink-tank and laser printers with genuine spare parts and pickup/drop support."
-        ),
-        FaqItem(
             category = "Bulk & Quotes",
             question = "Can I request a custom quote for office or school orders?",
-            answer = "Yes! Tap 'Bulk Price' on any product page to submit quantity and GST billing notes, then track your quote status right inside the My Orders & Quotes tab."
+            answer = "Yes! Tap 'Bulk Price' on any product page to submit quantity and GST billing notes, then track and accept your quote right inside the My Orders & Quotes tab."
         )
     )
 }

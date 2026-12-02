@@ -110,7 +110,7 @@ private val QuickChatPrompts = listOf(
     "Show my latest order status",
     "Compare HP & Canon printers",
     "Toner & ink prices",
-    "How do I book a printer repair?"
+    "Which pincodes do you deliver to?"
 )
 
 /**
@@ -336,7 +336,7 @@ fun AiChatBottomSheet(
                                 )
                                 Spacer(modifier = Modifier.height(4.dp))
                                 Text(
-                                    text = "Ask about any printer, toner, charger, GST-inclusive price, Cash on Delivery, repairs, or your recent orders.",
+                                    text = "Ask about any printer, toner, charger, GST-inclusive price, Surendranagar delivery pincodes, or your recent orders.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = InkSecondary
                                 )

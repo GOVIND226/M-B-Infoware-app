@@ -573,56 +573,72 @@ test("11. Orders: atomic batch create, orphan item block, owner cancel from Plac
   await assertFails(aliceDb.collection("orders").doc(orderId2).update({ status: "Cancelled", updatedAt: pastTime(200) }));
 });
 
-// 12. Service Tickets: Ownership, Status Forgery, & Terminal Resolved Lock
-test("12. Service Tickets: valid create/edit works; status forgery, cross-user IDOR, and Resolved edits fail", async () => {
+// 12. Service Module Removal & Hyperlocal Surendranagar Zone Engine (/store_settings/service_areas)
+test("12. Hyperlocal Zone Engine & Service Removal: /service_tickets 100% denied; 5 Surendranagar pincodes succeed; outside pincode fails until Owner expands /store_settings/service_areas", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
-  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const employeeDb = testEnv.authenticatedContext("emp_1", { role: "EMPLOYEE", staffActive: true }).firestore();
   const adminDb = testEnv.authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true }).firestore();
   const now = pastTime(4000);
 
-  const validTicket = {
+  // 1. /service_tickets is 100% denied for unauth, customers, employees, and owners
+  const legacyTicket = {
     userId: ALICE_UID,
     ticketNumber: "TKT-991001",
     customerName: "Alice Patel",
     phone: "9876543210",
     email: "alice@example.com",
     deviceModel: "HP LaserJet Pro M404n",
-    serialNumber: "VNB3K11223",
-    issueDescription: "Paper jam sensor triggers on every 3rd page",
+    issueDescription: "Paper jam",
     priority: "Urgent",
-    status: "Open",
+    status: "Received",
     createdAt: now,
     updatedAt: now,
   };
+  await assertFails(unauthDb.collection("service_tickets").doc("tkt_1").get());
+  await assertFails(aliceDb.collection("service_tickets").doc("tkt_1").set(legacyTicket));
+  await assertFails(employeeDb.collection("service_tickets").get());
+  await assertFails(adminDb.collection("service_tickets").doc("tkt_1").set(legacyTicket));
 
-  // Cannot create ticket with status != Open or invalid priority
-  await assertFails(aliceDb.collection("service_tickets").doc("tkt_bad_status").set({ ...validTicket, status: "Resolved" }));
-  await assertFails(aliceDb.collection("service_tickets").doc("tkt_bad_prio").set({ ...validTicket, priority: "VIP" }));
+  // 2. All 5 launch pincodes succeed by default (Surendranagar, SNR GIDC, Ratanpar/Joravarnagar, Wadhwan, Wadhwan GIDC)
+  for (const pin of ["363001", "363002", "363020", "363030", "363035"]) {
+    await assertSucceeds(
+      aliceDb.collection("orders").doc(`ord_pin_${pin}`).set(makeOrder(ALICE_UID, { customerPincode: pin }))
+    );
+  }
 
-  // Valid create succeeds
-  await assertSucceeds(aliceDb.collection("service_tickets").doc("tkt_1").set(validTicket));
-
-  // Owner can edit issueDescription while Open
-  await assertSucceeds(
-    aliceDb.collection("service_tickets").doc("tkt_1").update({
-      issueDescription: "Updated: jam occurs specifically in tray 2",
-      updatedAt: pastTime(1500),
-    })
+  // 3. Outside pincode (380001 Ahmedabad) is REJECTED while strictZoneLock default is active
+  await assertFails(
+    aliceDb.collection("orders").doc("ord_outside_380001").set(
+      makeOrder(ALICE_UID, { customerCity: "Ahmedabad", customerPincode: "380001" })
+    )
   );
 
-  // Cross-user Bob cannot read or mutate
-  await assertFails(bobDb.collection("service_tickets").doc("tkt_1").get());
-  await assertFails(aliceDb.collection("service_tickets").get());
-
-  // Admin resolves ticket -> owner can no longer mutate terminal Resolved ticket
-  await assertSucceeds(adminDb.collection("service_tickets").doc("tkt_1").update({ status: "Resolved", updatedAt: pastTime(1000) }));
+  // 4. Guest & customer can read /store_settings/service_areas; Employee CANNOT write; Owner CAN expand zones!
+  await assertSucceeds(unauthDb.collection("store_settings").doc("service_areas").get());
   await assertFails(
-    aliceDb.collection("service_tickets").doc("tkt_1").update({
-      issueDescription: "Post-resolution tamper",
+    employeeDb.collection("store_settings").doc("service_areas").set({
+      strictZoneLock: true,
+      serviceSummaryBanner: "Expanded",
+      allowedPincodes: ["363001", "380001"],
       updatedAt: pastTime(500),
     })
   );
-  await assertFails(aliceDb.collection("service_tickets").doc("tkt_1").delete());
+  await assertSucceeds(
+    adminDb.collection("store_settings").doc("service_areas").set({
+      strictZoneLock: true,
+      serviceSummaryBanner: "Now delivering in Surendranagar & Ahmedabad!",
+      allowedPincodes: ["363001", "363002", "363020", "363030", "363035", "380001"],
+      updatedAt: pastTime(500),
+    })
+  );
+
+  // 5. Immediately after Owner adds 380001, Ahmedabad order succeeds with zero app code changes!
+  await assertSucceeds(
+    aliceDb.collection("orders").doc("ord_expanded_380001").set(
+      makeOrder(ALICE_UID, { customerCity: "Ahmedabad", customerPincode: "380001" })
+    )
+  );
 });
 
 // 13. Quotes & Contact Inquiries: Ownership, Bounds, & Immutability
@@ -694,8 +710,8 @@ test("14. Product Reviews: owner create/update/delete works; rating bounds, spoo
     updatedAt: now,
   };
 
-  // Unauthenticated read/write blocked
-  await assertFails(unauthDb.collection("products").doc(productId).collection("reviews").get());
+  // Guest read allowed for storefront transparency; unauthenticated write blocked
+  await assertSucceeds(unauthDb.collection("products").doc(productId).collection("reviews").get());
   await assertFails(unauthDb.collection("products").doc(productId).collection("reviews").doc(ALICE_UID).set(validReview));
 
   // Invalid bounds & spoofing blocked
@@ -1470,6 +1486,7 @@ test("23. Price Tampering & AI Moderation: ₹1 cart/order line items fail again
       mrp: 15999,
       quantity: 1,
       imageKey: "canon_printer",
+      createdAt: pastTime(500),
       updatedAt: pastTime(500),
     })
   );
@@ -1484,6 +1501,7 @@ test("23. Price Tampering & AI Moderation: ₹1 cart/order line items fail again
       mrp: 15999,
       quantity: 1,
       imageKey: "canon_printer",
+      createdAt: pastTime(500),
       updatedAt: pastTime(500),
     })
   );
@@ -1504,6 +1522,189 @@ test("23. Price Tampering & AI Moderation: ₹1 cart/order line items fail again
   const modQueue = await assertSucceeds(adminDb.collection("ai_feedback_reports").get());
   assert.equal(modQueue.size, 1);
 });
+
+// 24. Owner vs Employee RBAC, Two-Way Quote Acceptance, Audit Logs & FCM Tokens
+test("24. Owner vs Employee RBAC, two-way Quote replies, FCM token isolation, and Store Settings", async () => {
+  const ownerDb = testEnv.authenticatedContext(ADMIN_UID, {
+    email: ADMIN_EMAIL,
+    email_verified: true,
+    role: "OWNER",
+    staffActive: true,
+  }).firestore();
+  const employeeDb = testEnv.authenticatedContext("emp_staff_10", {
+    email: "staff@mbinfoware.in",
+    email_verified: false,
+    role: "EMPLOYEE",
+    staffActive: true,
+  }).firestore();
+  const inactiveEmpDb = testEnv.authenticatedContext("emp_disabled_11", {
+    email: "ex@mbinfoware.in",
+    role: "EMPLOYEE",
+    staffActive: false,
+  }).firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const now = pastTime(3000);
+
+  // Customer creates aligned Quote ('Pending follow-up')
+  await assertSucceeds(
+    aliceDb.collection("quotes").doc("qt_900").set({
+      userId: ALICE_UID,
+      productId: "canon_g3000",
+      productName: "Canon PIXMA G3000",
+      customerName: "Alice Patel",
+      email: "alice@example.com",
+      phone: "9876543210",
+      quantity: 10,
+      status: "Pending follow-up",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Active Employee CAN list & update operational modules (Quotes, Orders, Products)
+  const empQuotes = await assertSucceeds(employeeDb.collection("quotes").get());
+  assert.equal(empQuotes.size, 1);
+  await assertSucceeds(
+    employeeDb.collection("quotes").doc("qt_900").update({
+      status: "Quote Sent",
+      quotedUnitPrice: 12800,
+      adminNote: "Includes GST & local delivery",
+      validUntil: "2026-12-10",
+      updatedAt: pastTime(1000),
+    })
+  );
+
+  // Inactive employee is completely blocked
+  await assertFails(inactiveEmpDb.collection("quotes").get());
+
+  // Customer CAN accept quote, CANNOT forge quotedUnitPrice
+  await assertFails(
+    aliceDb.collection("quotes").doc("qt_900").update({
+      status: "Accepted",
+      quotedUnitPrice: 100,
+      updatedAt: pastTime(500),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("quotes").doc("qt_900").update({
+      status: "Accepted",
+      updatedAt: pastTime(500),
+    })
+  );
+
+  // Employee is STRICTLY DENIED Owner-only modules (Users, Admins, Audit Logs read, Store Settings write, Draft Config)
+  await assertFails(employeeDb.collection("users").get());
+  await assertFails(employeeDb.collection("admins").get());
+  await assertFails(employeeDb.collection("admin_audit_logs").get());
+  await assertFails(employeeDb.collection("app_config").doc("draft").get());
+  await assertFails(
+    employeeDb.collection("store_settings").doc("general").set({
+      contactEmail: "mbinfoware@gmail.com",
+      contactPhone: "+91 9426218263",
+      whatsappNumber: "919426218263",
+      storeLocation: "Mega Mall, Surendranagar",
+      updatedAt: pastTime(500),
+    })
+  );
+
+  // Employee can append own audit log; only Owner can read audit logs and update Store Settings
+  await assertSucceeds(
+    employeeDb.collection("admin_audit_logs").doc("log_emp_1").set({
+      actorId: "emp_staff_10",
+      actorRole: "EMPLOYEE",
+      action: "QUOTE_PRICED",
+      resourceType: "quote",
+      resourceId: "qt_900",
+      createdAt: pastTime(400),
+    })
+  );
+  const ownerAuditSnap = await assertSucceeds(ownerDb.collection("admin_audit_logs").get());
+  assert.equal(ownerAuditSnap.size, 1);
+
+  await assertSucceeds(
+    ownerDb.collection("store_settings").doc("general").set({
+      contactEmail: "mbinfoware@gmail.com",
+      contactPhone: "+91 9426218263",
+      whatsappNumber: "919426218263",
+      storeLocation: "Shop No. 55-58, Mega Mall, Surendranagar",
+      gstin: "24ABCDE1234F1Z5",
+      updatedAt: pastTime(300),
+    })
+  );
+
+  // FCM Token isolation: Alice can register/delete own token; Bob cannot read or hijack Alice's token
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("fcm_tokens").doc("tok_alice_1").set({
+      token: "fcm_registration_token_sample_1234567890",
+      platform: "ANDROID",
+      deviceLabel: "Motorola moto g(30)",
+      updatedAt: pastTime(200),
+    })
+  );
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("fcm_tokens").get());
+});
+
+// 25. Moto G30 Regression Proof: Customer Atomic WriteBatch Checkout (₹13,499 GST-Inclusive Canon Printer)
+test("25. Customer WriteBatch checkout succeeds cleanly for ₹13,499 GST-inclusive order without tx.get null-resource denial", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@example.com", email_verified: true }).firestore();
+  const now = pastTime(2000);
+
+  // Seed Alice's cart with Canon PIXMA G3000 at ₹13,499 (GST-inclusive: subtotal=11440, gst=2059, shipping=0, total=13499)
+  const cartRef = aliceDb.collection("users").doc(ALICE_UID).collection("cart").doc("canon_pixma_g3000");
+  await assertSucceeds(
+    cartRef.set({
+      productId: "canon_pixma_g3000",
+      productName: "Canon PIXMA G3000 All-in-One",
+      category: "Printers",
+      imageKey: "canon_printer",
+      price: 13499,
+      mrp: 15999,
+      quantity: 1,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Confirm & Place Order atomic WriteBatch (order + line item + cart delete)
+  const batch = aliceDb.batch();
+  const orderRef = aliceDb.collection("orders").doc("ord_moto_g30_test");
+  batch.set(orderRef, {
+    userId: ALICE_UID,
+    orderNumber: "ORD-MOTOG30",
+    status: "Placed",
+    paymentMethod: "Cash on Delivery",
+    subtotal: 11440,
+    gst: 2059,
+    shipping: 0,
+    total: 13499,
+    itemsCount: 1,
+    itemsSummary: "Canon PIXMA G3000 All-in-One x1",
+    customerName: "Govind Patadia",
+    customerEmail: "alice@example.com",
+    customerPhone: "9426218263",
+    customerAddress: "Mega Mall, Milan Cinema Road",
+    customerCity: "Surendranagar",
+    customerPincode: "363002",
+    createdAt: now,
+    updatedAt: now,
+  });
+  batch.set(orderRef.collection("items").doc("item_1"), {
+    userId: ALICE_UID,
+    orderId: "ord_moto_g30_test",
+    productId: "canon_pixma_g3000",
+    productName: "Canon PIXMA G3000 All-in-One",
+    category: "Printers",
+    price: 13499,
+    quantity: 1,
+    createdAt: now,
+  });
+  batch.delete(cartRef);
+
+  await assertSucceeds(batch.commit());
+});
+
+
 
 
 

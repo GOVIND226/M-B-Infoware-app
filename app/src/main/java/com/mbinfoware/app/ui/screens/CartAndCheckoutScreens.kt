@@ -1,6 +1,7 @@
 package com.mbinfoware.app.ui.screens
 
 import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -34,6 +35,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.LocalShipping
+import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Button
@@ -53,6 +55,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -74,10 +77,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.mbinfoware.app.data.model.BusinessInfo
-import com.mbinfoware.app.data.model.DeliveryZone
 import com.mbinfoware.app.data.model.InputValidators
 import com.mbinfoware.app.data.model.OrderLineItem
 import com.mbinfoware.app.data.model.OrderRecord
+import com.mbinfoware.app.data.model.PincodeServiceabilityStatus
 import com.mbinfoware.app.data.model.Product
 import com.mbinfoware.app.data.model.formatInr
 import com.mbinfoware.app.data.model.formatTimestamp
@@ -305,24 +308,43 @@ fun CheckoutScreen(
         city: String,
         pincode: String,
         paymentMethod: String,
-        deliveryNote: String
-    ) -> Unit
+        deliveryNote: String,
+        customerGstin: String
+    ) -> Unit,
+    onRequestCurrentLocation: () -> Unit = {}
 ) {
     val defaultAddr = state.primaryAddress
+    val fallbackLoc = state.detectedLocation
     val profile = state.userProfile
 
     var name by rememberSaveable(profile?.id, defaultAddr?.id) { mutableStateOf(defaultAddr?.recipientName ?: profile?.name.orEmpty()) }
     var email by rememberSaveable(profile?.id) { mutableStateOf(profile?.email.orEmpty()) }
     var phone by rememberSaveable(profile?.id, defaultAddr?.id) { mutableStateOf(defaultAddr?.phone ?: profile?.phone.orEmpty()) }
-    var street by rememberSaveable(defaultAddr?.id) { mutableStateOf(defaultAddr?.street.orEmpty()) }
-    var city by rememberSaveable(defaultAddr?.id) { mutableStateOf(defaultAddr?.city ?: BusinessInfo.CITY) }
-    var pincode by rememberSaveable(defaultAddr?.id) { mutableStateOf(defaultAddr?.pincode ?: BusinessInfo.PINCODE) }
+    var street by rememberSaveable(defaultAddr?.id) {
+        mutableStateOf(defaultAddr?.street ?: fallbackLoc?.street.orEmpty())
+    }
+    var city by rememberSaveable(defaultAddr?.id) {
+        mutableStateOf(defaultAddr?.city ?: fallbackLoc?.city ?: BusinessInfo.CITY)
+    }
+    var pincode by rememberSaveable(defaultAddr?.id) {
+        mutableStateOf(defaultAddr?.pincode ?: fallbackLoc?.pincode ?: BusinessInfo.PINCODE)
+    }
+
+    LaunchedEffect(defaultAddr?.id, fallbackLoc) {
+        if (defaultAddr == null && fallbackLoc != null && street.isBlank()) {
+            street = fallbackLoc.street
+            city = fallbackLoc.city
+            pincode = fallbackLoc.pincode
+        }
+    }
     var customerGstin by rememberSaveable { mutableStateOf("") }
     val paymentMethod = InputValidators.PAYMENT_CASH_ON_DELIVERY
     var deliveryNote by rememberSaveable { mutableStateOf("") }
 
+    val context = LocalContext.current
     val quickNotes = listOf("Call when you arrive", "Office / B2B Bill", "Pickup at Mega Mall")
-    val deliveryZone = InputValidators.classifyPincode(pincode)
+    val pincodeEvaluation = state.serviceAreaConfig.evaluatePincode(pincode)
+    val isOutOfZone = pincodeEvaluation.status == PincodeServiceabilityStatus.OUT_OF_ZONE
     val gstinValid = InputValidators.isValidOptionalGstin(customerGstin)
 
     val canSubmit = !state.isBusy &&
@@ -335,7 +357,9 @@ fun CheckoutScreen(
             customerAddress = street,
             customerCity = city,
             customerPincode = pincode,
-            paymentMethod = paymentMethod
+            paymentMethod = paymentMethod,
+            customerGstin = customerGstin,
+            serviceAreaConfig = state.serviceAreaConfig
         )
 
     Column(
@@ -373,7 +397,58 @@ fun CheckoutScreen(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text("1. Where should we deliver?", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = InkPrimary)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "1. Where should we deliver?",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                color = InkPrimary,
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedButton(
+                                onClick = {
+                                    if (fallbackLoc != null) {
+                                        street = fallbackLoc.street
+                                        city = fallbackLoc.city
+                                        pincode = fallbackLoc.pincode
+                                    } else {
+                                        street = ""
+                                    }
+                                    onRequestCurrentLocation()
+                                },
+                                shape = RoundedCornerShape(50),
+                                border = BorderStroke(1.dp, BrandBlueBorder),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                modifier = Modifier.height(36.dp).testTag("checkout_use_location_button")
+                            ) {
+                                Icon(Icons.Filled.MyLocation, contentDescription = null, tint = BrandBlue, modifier = Modifier.size(15.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "Use Location",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = BrandBlue
+                                )
+                            }
+                        }
+
+                        if (defaultAddr == null && fallbackLoc != null && street == fallbackLoc.street) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = ActionGreenSoft,
+                                border = BorderStroke(1.dp, ActionGreen),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = "Auto-filled from your device location since no saved address was found. Add your house/shop number if needed.",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = ActionGreen,
+                                    modifier = Modifier.padding(10.dp)
+                                )
+                            }
+                        }
                         OutlinedTextField(
                             value = name,
                             onValueChange = { name = it },
@@ -431,56 +506,103 @@ fun CheckoutScreen(
                             )
                         }
 
-                        // Live Delivery Zone ETA Pill
-                        val isExpress = deliveryZone == DeliveryZone.EXPRESS_LOCAL
-                        val isInvalidPin = pincode.isNotBlank() && deliveryZone == DeliveryZone.INVALID
+                        // Live Delivery Zone Serviceability Pill & Outside-Zone WhatsApp Inquiry CTA
+                        val isServiceable = pincodeEvaluation.status == PincodeServiceabilityStatus.SERVICEABLE
+                        val isInvalidPin = pincode.isNotBlank() &&
+                            pincodeEvaluation.status == PincodeServiceabilityStatus.INVALID_FORMAT
                         Surface(
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(14.dp),
                             color = when {
-                                isInvalidPin -> DangerSoft
-                                isExpress -> ActionGreenSoft
+                                isInvalidPin || isOutOfZone -> DangerSoft
+                                isServiceable -> ActionGreenSoft
                                 else -> BrandBlueSoft
                             },
                             border = BorderStroke(
                                 1.dp,
                                 when {
-                                    isInvalidPin -> DangerBorder
-                                    isExpress -> ActionGreen
+                                    isInvalidPin || isOutOfZone -> DangerBorder
+                                    isServiceable -> ActionGreen
                                     else -> BrandBlueBorder
                                 }
                             ),
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag(if (isOutOfZone) "checkout_out_of_zone_card" else "checkout_zone_status_card")
                         ) {
-                            Row(
-                                modifier = Modifier.padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Filled.LocalShipping,
-                                    contentDescription = null,
-                                    tint = when {
-                                        isInvalidPin -> DangerRed
-                                        isExpress -> ActionGreen
-                                        else -> BrandBlue
-                                    },
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Column {
-                                    Text(
-                                        text = deliveryZone.badgeLabel,
-                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                        color = when {
-                                            isInvalidPin -> DangerRed
-                                            isExpress -> ActionGreen
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        imageVector = Icons.Filled.LocalShipping,
+                                        contentDescription = null,
+                                        tint = when {
+                                            isInvalidPin || isOutOfZone -> DangerRed
+                                            isServiceable -> ActionGreen
                                             else -> BrandBlue
-                                        }
+                                        },
+                                        modifier = Modifier.size(20.dp)
                                     )
-                                    Text(
-                                        text = deliveryZone.etaDescription,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = InkSecondary
-                                    )
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Column {
+                                        Text(
+                                            text = if (isOutOfZone) {
+                                                "Outside Current Delivery Area (${pincode.trim()})"
+                                            } else {
+                                                pincodeEvaluation.badgeLabel
+                                            },
+                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                            color = when {
+                                                isInvalidPin || isOutOfZone -> DangerRed
+                                                isServiceable -> ActionGreen
+                                                else -> BrandBlue
+                                            }
+                                        )
+                                        Text(
+                                            text = pincodeEvaluation.etaDescription,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = InkSecondary
+                                        )
+                                    }
+                                }
+
+                                if (isOutOfZone) {
+                                    val whatsappDigits = state.storeContactSettings.whatsappNumber
+                                        .filter { it.isDigit() }
+                                        .ifBlank { BusinessInfo.WHATSAPP_NUMBER }
+                                    Button(
+                                        onClick = {
+                                            val itemsText = state.cartItems.joinToString(", ") {
+                                                "${it.productName} x${it.quantity}"
+                                            }
+                                            val inquiryMsg = buildString {
+                                                append("Hello M B Infoware, I would like to enquire about outside-zone delivery to ")
+                                                append("${city.trim().ifBlank { "my city" }} (${pincode.trim()}).\n")
+                                                append("Items: $itemsText\n")
+                                                append("Cart Total: ${formatInr(state.cartGrandTotal)}")
+                                            }
+                                            val url = "https://wa.me/$whatsappDigits?text=${Uri.encode(inquiryMsg)}"
+                                            runCatching {
+                                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                                            }
+                                        },
+                                        shape = RoundedCornerShape(12.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = ActionGreenDeep,
+                                            contentColor = Color.White
+                                        ),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(46.dp)
+                                            .testTag("checkout_whatsapp_outside_zone_button")
+                                    ) {
+                                        Text(
+                                            text = "Enquire on WhatsApp for Outside Delivery",
+                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                            color = Color.White
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -619,11 +741,17 @@ fun CheckoutScreen(
             Box(modifier = Modifier.widthIn(max = 680.dp).fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
                 Button(
                     onClick = {
-                        val combinedNote = buildString {
-                            if (customerGstin.isNotBlank()) append("Buyer GSTIN: ${customerGstin.trim()} ")
-                            if (deliveryNote.isNotBlank()) append(deliveryNote.trim())
-                        }.trim()
-                        onPlaceOrder(name, email, phone, street, city, pincode, paymentMethod, combinedNote)
+                        onPlaceOrder(
+                            name,
+                            email,
+                            phone,
+                            street,
+                            city,
+                            pincode,
+                            paymentMethod,
+                            deliveryNote.trim(),
+                            customerGstin.trim()
+                        )
                     },
                     enabled = canSubmit,
                     shape = RoundedCornerShape(16.dp),
@@ -637,7 +765,11 @@ fun CheckoutScreen(
                         CircularProgressIndicator(modifier = Modifier.size(22.dp), color = Color.White, strokeWidth = 2.5.dp)
                     } else {
                         Text(
-                            text = "Confirm & Place Order • ${formatInr(state.cartGrandTotal)}",
+                            text = if (isOutOfZone) {
+                                "Outside Active Delivery Zone (${pincode.trim()})"
+                            } else {
+                                "Confirm & Place Order • ${formatInr(state.cartGrandTotal)}"
+                            },
                             style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
                             color = Color.White
                         )
@@ -751,6 +883,9 @@ fun TaxInvoiceDialog(
         appendLine("Order #: ${order.orderNumber}")
         appendLine("Date: ${formatTimestamp(order.createdAt)}")
         appendLine("Customer: ${order.customerName} (${order.customerPhone})")
+        if (!order.customerGstin.isNullOrBlank()) {
+            appendLine("Buyer GSTIN: ${order.customerGstin}")
+        }
         appendLine("Address: ${order.customerAddress}, ${order.customerCity} - ${order.customerPincode}")
         if (!order.deliveryNote.isNullOrBlank()) {
             appendLine("Note: ${order.deliveryNote}")
@@ -811,6 +946,9 @@ fun TaxInvoiceDialog(
                 BillRow("Date", formatTimestamp(order.createdAt))
                 BillRow("Status", order.status, ActionGreen)
                 BillRow("Customer", "${order.customerName} (${order.customerPhone})")
+                if (!order.customerGstin.isNullOrBlank()) {
+                    BillRow("Buyer GSTIN", order.customerGstin)
+                }
                 Text("${order.customerAddress}, ${order.customerCity} - ${order.customerPincode}", style = MaterialTheme.typography.bodySmall, color = InkSecondary)
                 if (!order.deliveryNote.isNullOrBlank()) {
                     Text("Note: ${order.deliveryNote}", style = MaterialTheme.typography.labelSmall, color = InkMuted)

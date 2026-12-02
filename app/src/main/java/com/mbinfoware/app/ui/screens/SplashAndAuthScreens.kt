@@ -90,6 +90,7 @@ import androidx.credentials.CredentialManager
 import com.mbinfoware.app.R
 import com.mbinfoware.app.data.model.BusinessInfo
 import com.mbinfoware.app.data.model.UserProfile
+import com.mbinfoware.app.location.DetectedLocationAddress
 import com.mbinfoware.app.security.onGoogleSignInClicked
 import com.mbinfoware.app.ui.theme.ActionGreen
 import com.mbinfoware.app.ui.theme.ActionGreenBorder
@@ -573,7 +574,7 @@ fun AuthGateScreen(
             )
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = promptMessage ?: "Order genuine printers, toner refills, and book repairs in just a few taps.",
+                text = promptMessage ?: "Order genuine printers, toner refills, and accessories in just a few taps.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = InkSecondary,
                 textAlign = TextAlign.Center
@@ -761,15 +762,26 @@ fun AuthGateScreen(
 fun AccountOnboardingScreen(
     profile: UserProfile,
     isBusy: Boolean,
+    detectedLocation: DetectedLocationAddress? = null,
     onCompleteProfile: (name: String, phone: String, street: String, city: String, pincode: String) -> Unit
 ) {
     var name by rememberSaveable(profile.name) { mutableStateOf(profile.name) }
     var phone by rememberSaveable(profile.phone) { mutableStateOf(profile.phone) }
-    var street by rememberSaveable { mutableStateOf("") }
-    var city by rememberSaveable { mutableStateOf(BusinessInfo.CITY) }
-    var pincode by rememberSaveable { mutableStateOf(BusinessInfo.PINCODE) }
+    var street by rememberSaveable { mutableStateOf(detectedLocation?.street.orEmpty()) }
+    var city by rememberSaveable { mutableStateOf(detectedLocation?.city ?: BusinessInfo.CITY) }
+    var pincode by rememberSaveable { mutableStateOf(detectedLocation?.pincode ?: BusinessInfo.PINCODE) }
 
-    val needsPhoneForStreet = street.trim().isNotEmpty() && phone.trim().count { it.isDigit() } < 6
+    LaunchedEffect(detectedLocation) {
+        if (detectedLocation != null && street.isBlank()) {
+            street = detectedLocation.street
+            city = detectedLocation.city
+            pincode = detectedLocation.pincode
+        }
+    }
+
+    val needsPhoneForStreet = street.trim().isNotEmpty() &&
+        street.trim() != detectedLocation?.street &&
+        phone.trim().count { it.isDigit() } < 6
 
     Box(
         modifier = Modifier
