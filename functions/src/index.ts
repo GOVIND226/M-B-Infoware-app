@@ -4,12 +4,36 @@ import { getAuth } from "firebase-admin/auth";
 import { FieldValue, getFirestore, Timestamp } from "firebase-admin/firestore";
 import { getMessaging } from "firebase-admin/messaging";
 import { CallableRequest, HttpsError, onCall } from "firebase-functions/v2/https";
-import { onDocumentCreated, onDocumentWritten } from "firebase-functions/v2/firestore";
+import {
+  onDocumentCreated,
+  onDocumentDeleted,
+  onDocumentWritten,
+} from "firebase-functions/v2/firestore";
+import {
+  buildAdminLowStockEmail,
+  buildAdminNewOrderEmail,
+  buildAdminOrderCancelledEmail,
+  buildAdminQuoteRequestEmail,
+  buildCustomerAccountDeletedEmail,
+  buildCustomerOrderCancelledEmail,
+  buildCustomerOrderPlacedEmail,
+  buildCustomerOrderStatusEmail,
+  buildCustomerWelcomeEmail,
+  OrderEmailData,
+  OrderEmailItem,
+} from "./emailTemplates";
+import {
+  EMAIL_SECRETS,
+  resolveAdminAlertRecipients,
+  sendIdempotentEmail,
+  shouldTriggerLowStockAlert,
+} from "./mailer";
 
 initializeApp();
 
 const DATABASE_ID = process.env.FIRESTORE_DATABASE_ID || "(default)";
 const REGION = "asia-south1";
+const ENFORCE_APP_CHECK = process.env.ENFORCE_APP_CHECK === "true";
 const BOOTSTRAP_OWNER_EMAIL = "patadiagovind07@gmail.com";
 const FREE_SHIPPING_THRESHOLD = 5000;
 const FLAT_SHIPPING_FEE = 149;
@@ -104,9 +128,14 @@ async function sendPushToTokenDocs(
   targetPage: string,
   channelId: string
 ): Promise<void> {
+  const seenTokens = new Set<string>();
   const validEntries = tokenDocs
     .map((doc) => ({ ref: doc.ref, token: String(doc.data().token || "").trim() }))
-    .filter((entry) => entry.token.length >= 20);
+    .filter((entry) => {
+      if (entry.token.length < 20 || seenTokens.has(entry.token)) return false;
+      seenTokens.add(entry.token);
+      return true;
+    });
 
   if (validEntries.length === 0) return;
 
@@ -162,15 +191,33 @@ async function notifyCustomer(
 }
 
 async function notifyActiveStaff(title: string, body: string, targetPage: string): Promise<void> {
-  const adminsSnap = await db().collection("admins").limit(40).get();
-  if (adminsSnap.empty) return;
-
+  const store = db();
+  const adminsSnap = await store.collection("admins").limit(40).get();
   const allTokenDocs: FirebaseFirestore.QueryDocumentSnapshot[] = [];
+
   for (const adminDoc of adminsSnap.docs) {
     if (adminDoc.data().active === false) continue;
     const tokSnap = await adminDoc.ref.collection("fcm_tokens").limit(8).get();
     allTokenDocs.push(...tokSnap.docs);
   }
+
+  // Fallback: also include verified bootstrap owner tokens under /users/{ownerUid}/fcm_tokens
+  // so the Owner still receives push alerts even before /admins is synced.
+  if (allTokenDocs.length === 0) {
+    const ownerAuth = await getAuth()
+      .getUserByEmail(BOOTSTRAP_OWNER_EMAIL)
+      .catch(() => null);
+    if (ownerAuth?.uid) {
+      const ownerUserTokens = await store
+        .collection("users")
+        .doc(ownerAuth.uid)
+        .collection("fcm_tokens")
+        .limit(8)
+        .get();
+      allTokenDocs.push(...ownerUserTokens.docs);
+    }
+  }
+
   if (allTokenDocs.length === 0) return;
   await sendPushToTokenDocs(allTokenDocs, title, body, targetPage, "mb_admin_alerts");
 }
@@ -178,7 +225,7 @@ async function notifyActiveStaff(title: string, body: string, targetPage: string
 // --- 1. AUTHORITATIVE SERVER-SIDE CHECKOUT & STOCK ENGINE ---
 
 export const placeOrder = onCall(
-  { region: REGION, enforceAppCheck: true },
+  { region: REGION, enforceAppCheck: ENFORCE_APP_CHECK },
   async (request) => {
     const uid = request.auth?.uid;
     if (!uid) {
@@ -411,7 +458,7 @@ export const placeOrder = onCall(
 );
 
 export const cancelOrder = onCall(
-  { region: REGION, enforceAppCheck: true },
+  { region: REGION, enforceAppCheck: ENFORCE_APP_CHECK },
   async (request) => {
     const uid = request.auth?.uid;
     if (!uid) {
@@ -459,7 +506,7 @@ export const cancelOrder = onCall(
 // --- 2. CASCADING ACCOUNT DELETION (PLAY POLICY & INDIA DPDP ACT) ---
 
 export const deleteUserAccount = onCall(
-  { region: REGION, enforceAppCheck: true },
+  { region: REGION, enforceAppCheck: ENFORCE_APP_CHECK, secrets: EMAIL_SECRETS },
   async (request) => {
     const uid = request.auth?.uid;
     if (!uid) {
@@ -468,6 +515,20 @@ export const deleteUserAccount = onCall(
 
     const store = db();
     const userRef = store.collection("users").doc(uid);
+    const [userProfileSnap, authUser] = await Promise.all([
+      userRef.get().catch(() => null),
+      getAuth()
+        .getUser(uid)
+        .catch(() => null),
+    ]);
+    const profileData = userProfileSnap?.data() || {};
+    const targetEmail = String(
+      authUser?.email || request.auth?.token.email || profileData.email || ""
+    ).trim();
+    const targetName = String(
+      profileData.name || authUser?.displayName || request.auth?.token.name || "Customer"
+    ).trim();
+
     const subcollections = [
       "addresses",
       "cart",
@@ -512,6 +573,18 @@ export const deleteUserAccount = onCall(
 
     await userRef.delete();
     await getAuth().deleteUser(uid);
+
+    if (targetEmail) {
+      await sendIdempotentEmail(store, {
+        dispatchKey: `acct_deleted_${uid}`,
+        category: "ACCOUNT_DELETED",
+        to: targetEmail,
+        email: buildCustomerAccountDeletedEmail({
+          name: targetName,
+          email: targetEmail,
+        }),
+      });
+    }
 
     return { deleted: true };
   }
@@ -568,28 +641,141 @@ export const onProductReviewWritten = onDocumentWritten(
   }
 );
 
-// --- 4. TRANSACTIONAL FCM PUSH NOTIFICATIONS (CUSTOMER & STAFF) ---
+// --- 4. TRANSACTIONAL FCM PUSH & NODEMAILER EMAIL NOTIFICATIONS (CUSTOMER & ADMIN) ---
+
+function mapOrderDocToEmailData(orderId: string, raw: Record<string, unknown>): OrderEmailData {
+  return {
+    orderId,
+    orderNumber: String(raw.orderNumber || orderId),
+    status: String(raw.status || "Placed"),
+    paymentMethod: String(raw.paymentMethod || "Cash on Delivery"),
+    subtotal: Number(raw.subtotal || 0),
+    gst: Number(raw.gst || 0),
+    shipping: Number(raw.shipping || 0),
+    total: Number(raw.total || 0),
+    itemsCount: Number(raw.itemsCount || 1),
+    itemsSummary: String(raw.itemsSummary || ""),
+    customerName: String(raw.customerName || "Customer"),
+    customerEmail: String(raw.customerEmail || ""),
+    customerPhone: String(raw.customerPhone || ""),
+    customerAddress: String(raw.customerAddress || ""),
+    customerCity: String(raw.customerCity || "Surendranagar"),
+    customerPincode: String(raw.customerPincode || ""),
+    deliveryNote: raw.deliveryNote ? String(raw.deliveryNote) : undefined,
+    customerGstin: raw.customerGstin ? String(raw.customerGstin) : undefined,
+  };
+}
+
+async function fetchOrderLineItemsForEmail(orderId: string): Promise<OrderEmailItem[]> {
+  const snap = await db()
+    .collection("orders")
+    .doc(orderId)
+    .collection("items")
+    .limit(60)
+    .get()
+    .catch(() => null);
+  if (!snap || snap.empty) return [];
+  return snap.docs.map((doc) => {
+    const d = doc.data();
+    return {
+      productName: String(d.productName || "Product"),
+      category: d.category ? String(d.category) : undefined,
+      price: Number(d.price || 0),
+      quantity: Math.max(1, Number(d.quantity || 1)),
+    };
+  });
+}
+
+export const onUserProfileCreated = onDocumentCreated(
+  {
+    document: "users/{userId}",
+    database: DATABASE_ID,
+    region: REGION,
+    secrets: EMAIL_SECRETS,
+  },
+  async (event) => {
+    const data = event.data?.data();
+    if (!data) return;
+    const userId = event.params.userId;
+    const email = String(data.email || "").trim();
+    const name = String(data.name || "Customer").trim();
+    if (!email) return;
+
+    await sendIdempotentEmail(db(), {
+      dispatchKey: `acct_welcome_${userId}`,
+      category: "WELCOME",
+      to: email,
+      email: buildCustomerWelcomeEmail({ name, email }),
+    });
+  }
+);
+
+export const onUserProfileDeleted = onDocumentDeleted(
+  {
+    document: "users/{userId}",
+    database: DATABASE_ID,
+    region: REGION,
+    secrets: EMAIL_SECRETS,
+  },
+  async (event) => {
+    const data = event.data?.data();
+    if (!data) return;
+    const userId = event.params.userId;
+    const email = String(data.email || "").trim();
+    const name = String(data.name || "Customer").trim();
+    if (!email) return;
+
+    // Shares the same dispatchKey as deleteUserAccount so client-side fallback deletions
+    // still send the confirmation email without ever duplicating when deleteUserAccount ran.
+    await sendIdempotentEmail(db(), {
+      dispatchKey: `acct_deleted_${userId}`,
+      category: "ACCOUNT_DELETED",
+      to: email,
+      email: buildCustomerAccountDeletedEmail({ name, email }),
+    });
+  }
+);
 
 export const onOrderWrittenNotify = onDocumentWritten(
   {
     document: "orders/{orderId}",
     database: DATABASE_ID,
     region: REGION,
+    secrets: EMAIL_SECRETS,
   },
   async (event) => {
     const before = event.data?.before.data();
     const after = event.data?.after.data();
     if (!after) return;
 
-    const orderNumber = String(after.orderNumber || event.params.orderId);
-    const totalInr = `₹${Number(after.total || 0).toLocaleString("en-IN")}`;
+    const orderId = event.params.orderId;
+    const store = db();
+    const orderData = mapOrderDocToEmailData(orderId, after);
+    const orderNumber = orderData.orderNumber;
+    const totalInr = `₹${Number(orderData.total || 0).toLocaleString("en-IN")}`;
+    const adminRecipients = resolveAdminAlertRecipients();
 
     if (!before) {
-      await notifyActiveStaff(
-        `New Order ${orderNumber} (${totalInr})`,
-        `${after.customerName || "Customer"} • ${after.itemsSummary || ""}`.slice(0, 140),
-        "ORDERS"
-      );
+      const items = await fetchOrderLineItemsForEmail(orderId);
+      await Promise.allSettled([
+        notifyActiveStaff(
+          `New Order ${orderNumber} (${totalInr})`,
+          `${orderData.customerName} • ${orderData.itemsSummary}`.slice(0, 140),
+          "ORDERS"
+        ),
+        sendIdempotentEmail(store, {
+          dispatchKey: `order_placed_cust_${orderId}`,
+          category: "CUSTOMER_ORDER_PLACED",
+          to: orderData.customerEmail,
+          email: buildCustomerOrderPlacedEmail(orderData, items),
+        }),
+        sendIdempotentEmail(store, {
+          dispatchKey: `order_placed_admin_${orderId}`,
+          category: "ADMIN_NEW_ORDER",
+          to: adminRecipients,
+          email: buildAdminNewOrderEmail(orderData, items),
+        }),
+      ]);
       return;
     }
 
@@ -601,22 +787,55 @@ export const onOrderWrittenNotify = onDocumentWritten(
         Cancelled: `Order ${orderNumber} has been cancelled.`,
       };
       const body = statusMessages[String(after.status)];
+      const tasks: Array<Promise<unknown>> = [];
+
       if (body && typeof after.userId === "string") {
-        await notifyCustomer(
-          after.userId,
-          `Order ${after.status}: ${orderNumber}`,
-          body,
-          "ORDERS",
-          "mb_order_updates"
+        tasks.push(
+          notifyCustomer(
+            after.userId,
+            `Order ${after.status}: ${orderNumber}`,
+            body,
+            "ORDERS",
+            "mb_order_updates"
+          )
         );
       }
+
       if (after.status === "Cancelled") {
-        await notifyActiveStaff(
-          `Order Cancelled: ${orderNumber}`,
-          `${after.customerName || "Customer"} cancelled ${orderNumber}.`,
-          "ORDERS"
+        tasks.push(
+          notifyActiveStaff(
+            `Order Cancelled: ${orderNumber}`,
+            `${orderData.customerName} cancelled ${orderNumber}.`,
+            "ORDERS"
+          ),
+          sendIdempotentEmail(store, {
+            dispatchKey: `order_cancel_cust_${orderId}`,
+            category: "CUSTOMER_ORDER_CANCELLED",
+            to: orderData.customerEmail,
+            email: buildCustomerOrderCancelledEmail(orderData),
+          }),
+          sendIdempotentEmail(store, {
+            dispatchKey: `order_cancel_admin_${orderId}`,
+            category: "ADMIN_ORDER_CANCELLED",
+            to: adminRecipients,
+            email: buildAdminOrderCancelledEmail(orderData),
+          })
         );
+      } else {
+        const statusEmail = buildCustomerOrderStatusEmail(orderData);
+        if (statusEmail) {
+          tasks.push(
+            sendIdempotentEmail(store, {
+              dispatchKey: `order_status_${orderId}_${orderData.status}`,
+              category: "CUSTOMER_ORDER_STATUS",
+              to: orderData.customerEmail,
+              email: statusEmail,
+            })
+          );
+        }
       }
+
+      await Promise.allSettled(tasks);
     }
   }
 );
@@ -626,21 +845,40 @@ export const onQuoteWrittenNotify = onDocumentWritten(
     document: "quotes/{quoteId}",
     database: DATABASE_ID,
     region: REGION,
+    secrets: EMAIL_SECRETS,
   },
   async (event) => {
     const before = event.data?.before.data();
     const after = event.data?.after.data();
     if (!after) return;
 
+    const quoteId = event.params.quoteId;
     const productName = String(after.productName || "Product");
     const qty = Number(after.quantity || 1);
 
     if (!before) {
-      await notifyActiveStaff(
-        `New Bulk Quote Request (${qty} units)`,
-        `${productName} • ${after.customerName || ""}`.slice(0, 140),
-        "QUOTES"
-      );
+      await Promise.allSettled([
+        notifyActiveStaff(
+          `New Bulk Quote Request (${qty} units)`,
+          `${productName} • ${after.customerName || ""}`.slice(0, 140),
+          "QUOTES"
+        ),
+        sendIdempotentEmail(db(), {
+          dispatchKey: `quote_req_admin_${quoteId}`,
+          category: "ADMIN_QUOTE_REQUEST",
+          to: resolveAdminAlertRecipients(),
+          email: buildAdminQuoteRequestEmail({
+            quoteId,
+            productId: String(after.productId || ""),
+            productName,
+            customerName: String(after.customerName || "Customer"),
+            email: String(after.email || ""),
+            phone: String(after.phone || ""),
+            quantity: qty,
+            notes: after.notes ? String(after.notes) : undefined,
+          }),
+        }),
+      ]);
       return;
     }
 
@@ -666,6 +904,60 @@ export const onQuoteWrittenNotify = onDocumentWritten(
         "QUOTES"
       );
     }
+  }
+);
+
+export const onProductStockWrittenAlert = onDocumentWritten(
+  {
+    document: "products/{productId}",
+    database: DATABASE_ID,
+    region: REGION,
+    secrets: EMAIL_SECRETS,
+  },
+  async (event) => {
+    const before = event.data?.before.data();
+    const after = event.data?.after.data();
+    if (!before || !after) return;
+
+    const beforeStock = Number(before.stock ?? 0);
+    const afterStock = Number(after.stock ?? 0);
+    const isActive = after.active !== false;
+
+    const alertKind = shouldTriggerLowStockAlert(beforeStock, afterStock, isActive);
+    if (!alertKind) return;
+
+    const productId = event.params.productId;
+    const productName = String(after.name || productId);
+    const pushTitle =
+      alertKind === "OUT_OF_STOCK"
+        ? `Out of Stock: ${productName}`
+        : `Low Stock (${afterStock} left): ${productName}`;
+    const pushBody =
+      alertKind === "OUT_OF_STOCK"
+        ? `${productName} is at 0 units. Please restock in the Admin Panel.`
+        : `Only ${afterStock} unit(s) left in stock (was ${beforeStock}). Please restock this item.`;
+
+    await Promise.allSettled([
+      notifyActiveStaff(pushTitle, pushBody.slice(0, 160), "INVENTORY"),
+      sendIdempotentEmail(db(), {
+        dispatchKey: `stock_${alertKind}_${productId}_${event.id}`,
+        category: "ADMIN_LOW_STOCK",
+        to: resolveAdminAlertRecipients(),
+        email: buildAdminLowStockEmail(
+          {
+            productId,
+            name: productName,
+            sku: after.sku ? String(after.sku) : undefined,
+            brand: after.brand ? String(after.brand) : undefined,
+            category: after.category ? String(after.category) : undefined,
+            price: typeof after.price === "number" ? after.price : undefined,
+            previousStock: beforeStock,
+            currentStock: afterStock,
+          },
+          alertKind
+        ),
+      }),
+    ]);
   }
 );
 
