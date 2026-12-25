@@ -59,6 +59,18 @@ service firebase.storage {
       allow write: if false;
     }
 
+    // Private supplier purchase invoice attachments (Owner-only PDF or image, max 10 MB)
+    match /private_purchase_invoices/{supplierId}/{fileName} {
+      allow read: if isOwnerStorage();
+      allow create: if isOwnerStorage() &&
+                       supplierId.size() <= 128 &&
+                       fileName.size() <= 140 &&
+                       request.resource.size < 10 * 1024 * 1024 &&
+                       (request.resource.contentType.matches('image/.*') ||
+                        request.resource.contentType == 'application/pdf');
+      allow update, delete: if false;
+    }
+
     match /{allPaths=**} {
       allow read, write: if false;
     }

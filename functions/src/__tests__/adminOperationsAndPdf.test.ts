@@ -3,7 +3,12 @@ import { describe, it } from "node:test";
 import type { Firestore } from "firebase-admin/firestore";
 import type { CallableRequest } from "firebase-functions/v2/https";
 import { verifyLiveStaffAccess } from "../adminAuthAndAudit";
-import { computeGstLinePaise, getIndianFinancialYearCode } from "../adminOperations";
+import {
+  computeGstLinePaise,
+  computeStockReservationTransition,
+  getIndianFinancialYearCode,
+  sanitizeIdempotencyDocId,
+} from "../adminOperations";
 import { build4x6ShippingLabelPdfBuffer, encodeCode128B } from "../pdfLabelGenerator";
 
 function createFakeStore(docs: Record<string, Record<string, unknown> | undefined>): Firestore {
@@ -160,5 +165,61 @@ describe("Indian Financial Year & GST Paise Calculations", () => {
     assert.equal(inter.igstPaise, 180000);
     assert.equal(inter.cgstPaise, 0);
     assert.equal(inter.sgstPaise, 0);
+  });
+});
+
+describe("Stock Reservation & Idempotency Helpers (Phase 8)", () => {
+  it("computes valid reserve and release transitions", () => {
+    const reserve = computeStockReservationTransition({
+      stock: 10,
+      reservedBefore: 2,
+      operation: "RESERVE",
+      quantity: 3,
+    });
+    assert.equal(reserve.reservationDelta, 3);
+    assert.equal(reserve.reservedAfter, 5);
+    assert.equal(reserve.availableBefore, 8);
+    assert.equal(reserve.availableAfter, 5);
+
+    const release = computeStockReservationTransition({
+      stock: 10,
+      reservedBefore: 5,
+      operation: "RELEASE",
+      quantity: 4,
+    });
+    assert.equal(release.reservationDelta, -4);
+    assert.equal(release.reservedAfter, 1);
+    assert.equal(release.availableAfter, 9);
+  });
+
+  it("rejects over-reservation and over-release", () => {
+    assert.throws(
+      () =>
+        computeStockReservationTransition({
+          stock: 5,
+          reservedBefore: 4,
+          operation: "RESERVE",
+          quantity: 2,
+        }),
+      /available on-hand/i
+    );
+    assert.throws(
+      () =>
+        computeStockReservationTransition({
+          stock: 5,
+          reservedBefore: 1,
+          operation: "RELEASE",
+          quantity: 2,
+        }),
+      /currently reserved/i
+    );
+  });
+
+  it("sanitizes idempotency document IDs safely", () => {
+    assert.equal(sanitizeIdempotencyDocId("resv", "prod_1", "ab"), null);
+    assert.equal(
+      sanitizeIdempotencyDocId("resv", "prod/1", "idem_key$1234"),
+      "resv_prod1_idem_key1234"
+    );
   });
 });

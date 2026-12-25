@@ -1332,5 +1332,59 @@ service cloud.firestore {
       allow list: if isStoreOwnerToken();
       allow create, update, delete: if false;
     }
+
+    // 19. Phase 9 Operational Suppliers, Purchase Orders & GRNs (NO wholesale cost fields)
+    match /suppliers/{supplierId} {
+      allow get, list: if hasStaffPermIfRegistered('SUPPLIERS_MANAGE') ||
+                          hasStaffPermIfRegistered('PURCHASES_MANAGE');
+      allow create, update, delete: if false;
+    }
+
+    match /purchase_orders/{poId} {
+      allow get, list: if hasStaffPermIfRegistered('PURCHASES_MANAGE') ||
+                          hasStaffPermIfRegistered('INVENTORY_MANAGE');
+      allow create, update, delete: if false;
+    }
+
+    match /goods_received_notes/{grnId} {
+      allow get, list: if hasStaffPermIfRegistered('PURCHASES_MANAGE') ||
+                          hasStaffPermIfRegistered('INVENTORY_MANAGE');
+      allow create, update, delete: if false;
+    }
+
+    // 20. Phase 9 Owner-Only Supplier Financials, Invoices, Payables & Payments
+    match /supplier_financials/{supplierId} {
+      allow get: if isStoreOwner();
+      allow list: if isStoreOwnerToken();
+      allow create, update, delete: if false;
+    }
+
+    match /supplier_ledger_entries/{entryId} {
+      allow get: if isStoreOwner();
+      allow list: if isStoreOwnerToken();
+      allow create, update, delete: if false;
+    }
+
+    match /purchase_order_financials/{poId} {
+      allow get: if isStoreOwner();
+      allow list: if isStoreOwnerToken();
+      allow create, update, delete: if false;
+    }
+
+    match /purchase_invoices/{invoiceId} {
+      allow get: if isStoreOwner();
+      allow list: if isStoreOwnerToken();
+      allow create, update, delete: if false;
+    }
+
+    match /purchase_invoice_keys/{keyId} {
+      allow read, write: if false;
+    }
+
+    match /supplier_payments/{paymentId} {
+      allow get: if isStoreOwner();
+      allow list: if isStoreOwnerToken();
+      allow create, update, delete: if false;
+    }
   }
 }

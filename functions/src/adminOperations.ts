@@ -316,6 +316,56 @@ export const verifyCodPaymentCollection = onCall(
 
 // --- 3. INVENTORY STOCK ADJUSTMENT (Immutable Movement Ledger) ---
 
+export function sanitizeIdempotencyDocId(
+  prefix: string,
+  productId: string,
+  rawKey?: unknown
+): string | null {
+  const trimmed = String(rawKey || "").trim();
+  if (trimmed.length < 4) return null;
+  const cleanedKey = trimmed.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 64);
+  if (cleanedKey.length < 4) return null;
+  const cleanedProd = productId.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 40);
+  return `${prefix}_${cleanedProd}_${cleanedKey}`;
+}
+
+export function computeStockReservationTransition(params: {
+  stock: number;
+  reservedBefore: number;
+  operation: "RESERVE" | "RELEASE";
+  quantity: number;
+}): {
+  reservationDelta: number;
+  reservedAfter: number;
+  availableBefore: number;
+  availableAfter: number;
+} {
+  const { stock, reservedBefore, operation, quantity } = params;
+  if (!Number.isInteger(quantity) || quantity < 1 || quantity > 100_000) {
+    throw new HttpsError("invalid-argument", "Quantity must be a positive integer between 1 and 100,000.");
+  }
+  const reservationDelta = operation === "RESERVE" ? quantity : -quantity;
+  const reservedAfter = reservedBefore + reservationDelta;
+  if (reservedAfter < 0) {
+    throw new HttpsError(
+      "failed-precondition",
+      `Cannot release ${quantity} units; only ${reservedBefore} units are currently reserved.`
+    );
+  }
+  if (reservedAfter > stock) {
+    throw new HttpsError(
+      "failed-precondition",
+      `Cannot reserve ${quantity} units; only ${stock - reservedBefore} units are available on-hand.`
+    );
+  }
+  return {
+    reservationDelta,
+    reservedAfter,
+    availableBefore: stock - reservedBefore,
+    availableAfter: stock - reservedAfter,
+  };
+}
+
 export const adjustProductStock = onCall(
   { region: REGION, enforceAppCheck: ENFORCE_APP_CHECK },
   async (request) => {
@@ -328,8 +378,10 @@ export const adjustProductStock = onCall(
     const delta = Math.floor(Number(data.delta ?? 0));
     const expectedRevision = Math.floor(Number(data.expectedRevision ?? 0));
     const reasonCode = String(data.reasonCode || "MANUAL_ADJUSTMENT").trim().slice(0, 60);
+    const sourceRef = String(data.sourceRef || "").trim().slice(0, 80);
     const note = String(data.note || "").trim().slice(0, 240);
     const confirmLargeDelta = data.confirmLargeDelta === true;
+    const idemDocId = sanitizeIdempotencyDocId("adj", productId, data.idempotencyKey);
 
     if (!productId || delta === 0 || note.length < 2) {
       throw new HttpsError("invalid-argument", "productId, non-zero delta, and reason note are required.");
@@ -340,12 +392,28 @@ export const adjustProductStock = onCall(
 
     const result = await store.runTransaction(async (tx) => {
       const prodRef = store.collection("products").doc(productId);
-      const prodSnap = await tx.get(prodRef);
+      const movementRef = idemDocId
+        ? store.collection("inventory_movements").doc(idemDocId)
+        : store.collection("inventory_movements").doc();
+      const [prodSnap, existingMoveSnap] = await Promise.all([
+        tx.get(prodRef),
+        idemDocId ? tx.get(movementRef) : Promise.resolve(null),
+      ]);
       if (!prodSnap.exists) {
         throw new HttpsError("not-found", "Product not found.");
       }
       const prod = prodSnap.data() || {};
       const curRev = Number(prod.revision || 0);
+      if (existingMoveSnap?.exists) {
+        const m = existingMoveSnap.data() || {};
+        return {
+          stockBefore: Number(m.stockBefore ?? 0),
+          stockAfter: Number(m.stockAfter ?? 0),
+          reservedStock: Number(m.reservedAfter ?? prod.reservedStock ?? 0),
+          revision: curRev,
+          idempotentReplay: true,
+        };
+      }
       if (curRev !== expectedRevision) {
         throw new HttpsError(
           "aborted",
@@ -370,14 +438,18 @@ export const adjustProductStock = onCall(
         revision: curRev + 1,
         updatedAt: FieldValue.serverTimestamp(),
       });
-      tx.set(store.collection("inventory_movements").doc(), {
+      tx.set(movementRef, {
         productId,
         sku: String(prod.sku || ""),
         productName: String(prod.name || productId),
         delta,
+        reservationDelta: 0,
         stockBefore,
         stockAfter,
+        reservedBefore: reserved,
+        reservedAfter: reserved,
         reasonCode,
+        sourceRef,
         note,
         actorId: staff.uid,
         actorRole: staff.role,
@@ -389,11 +461,130 @@ export const adjustProductStock = onCall(
         action: "STOCK_ADJUSTED",
         resourceType: "product",
         resourceId: productId,
-        metadata: `${reasonCode} (${delta > 0 ? `+${delta}` : delta}): ${note}`,
+        metadata: `${reasonCode} (${delta > 0 ? `+${delta}` : delta})${sourceRef ? ` [${sourceRef}]` : ""}: ${note}`,
         previousState: { stock: stockBefore, revision: curRev },
         newState: { stock: stockAfter, revision: curRev + 1 },
       });
-      return { stockBefore, stockAfter, revision: curRev + 1 };
+      return { stockBefore, stockAfter, reservedStock: reserved, revision: curRev + 1, idempotentReplay: false };
+    });
+
+    return { ok: true, ...result };
+  }
+);
+
+export const manageStockReservation = onCall(
+  { region: REGION, enforceAppCheck: ENFORCE_APP_CHECK },
+  async (request) => {
+    const store = db();
+    const staff = await verifyLiveStaffAccess(store, request, {
+      anyOfPermissions: ["INVENTORY_MANAGE", "ORDERS_MANAGE"],
+    });
+    const data = (request.data || {}) as Record<string, unknown>;
+    const productId = String(data.productId || "").trim();
+    const operationRaw = String(data.operation || "").trim().toUpperCase();
+    const quantity = Math.floor(Number(data.quantity ?? 0));
+    const expectedRevision = Math.floor(Number(data.expectedRevision ?? 0));
+    const sourceRef = String(data.sourceRef || "").trim().slice(0, 80);
+    const note = String(data.note || "").trim().slice(0, 240);
+    const idemDocId = sanitizeIdempotencyDocId("resv", productId, data.idempotencyKey);
+
+    if (
+      !productId ||
+      (operationRaw !== "RESERVE" && operationRaw !== "RELEASE") ||
+      !Number.isInteger(quantity) ||
+      quantity < 1 ||
+      sourceRef.length < 2 ||
+      note.length < 2
+    ) {
+      throw new HttpsError(
+        "invalid-argument",
+        "productId, operation (RESERVE|RELEASE), positive quantity, sourceRef, and note are required."
+      );
+    }
+    const operation: "RESERVE" | "RELEASE" = operationRaw;
+
+    const result = await store.runTransaction(async (tx) => {
+      const prodRef = store.collection("products").doc(productId);
+      const movementRef = idemDocId
+        ? store.collection("inventory_movements").doc(idemDocId)
+        : store.collection("inventory_movements").doc();
+      const [prodSnap, existingMoveSnap] = await Promise.all([
+        tx.get(prodRef),
+        idemDocId ? tx.get(movementRef) : Promise.resolve(null),
+      ]);
+      if (!prodSnap.exists) {
+        throw new HttpsError("not-found", "Product not found.");
+      }
+      const prod = prodSnap.data() || {};
+      const curRev = Number(prod.revision || 0);
+      const stock = Number(prod.stock || 0);
+      if (existingMoveSnap?.exists) {
+        const m = existingMoveSnap.data() || {};
+        return {
+          stock: Number(m.stockAfter ?? stock),
+          reservedBefore: Number(m.reservedBefore ?? 0),
+          reservedAfter: Number(m.reservedAfter ?? 0),
+          availableAfter: Number(m.availableAfter ?? stock - Number(m.reservedAfter ?? 0)),
+          revision: curRev,
+          idempotentReplay: true,
+        };
+      }
+      if (curRev !== expectedRevision) {
+        throw new HttpsError(
+          "aborted",
+          `Inventory conflict: expected revision ${expectedRevision}, server is at ${curRev}. Refresh and retry.`
+        );
+      }
+      const reservedBefore = Number(prod.reservedStock || 0);
+      const transition = computeStockReservationTransition({
+        stock,
+        reservedBefore,
+        operation,
+        quantity,
+      });
+
+      tx.update(prodRef, {
+        reservedStock: transition.reservedAfter,
+        revision: curRev + 1,
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+      tx.set(movementRef, {
+        productId,
+        sku: String(prod.sku || ""),
+        productName: String(prod.name || productId),
+        delta: 0,
+        reservationDelta: transition.reservationDelta,
+        stockBefore: stock,
+        stockAfter: stock,
+        reservedBefore,
+        reservedAfter: transition.reservedAfter,
+        availableBefore: transition.availableBefore,
+        availableAfter: transition.availableAfter,
+        reasonCode: operation === "RESERVE" ? "STOCK_RESERVATION" : "STOCK_RELEASE",
+        sourceRef,
+        note,
+        actorId: staff.uid,
+        actorRole: staff.role,
+        createdAt: FieldValue.serverTimestamp(),
+      });
+      writeAuditLogInTx(tx, store, {
+        actorId: staff.uid,
+        actorRole: staff.role,
+        action: operation === "RESERVE" ? "STOCK_RESERVED" : "STOCK_RELEASED",
+        resourceType: "product",
+        resourceId: productId,
+        metadata: `${operation} ${quantity} unit(s) [${sourceRef}]: ${note}`,
+        previousState: { stock, reservedStock: reservedBefore, revision: curRev },
+        newState: { stock, reservedStock: transition.reservedAfter, revision: curRev + 1 },
+      });
+      return {
+        stock,
+        reservedBefore,
+        reservedAfter: transition.reservedAfter,
+        availableAfter: transition.availableAfter,
+        revision: curRev + 1,
+        idempotentReplay: false,
+      };
     });
 
     return { ok: true, ...result };
@@ -450,6 +641,10 @@ export const upsertProductMetadata = onCall(
       imageUrls,
       hsnCode: String(data.hsnCode || "").trim().slice(0, 12),
       gstRateBp,
+      lowStockThreshold:
+        data.lowStockThreshold !== undefined
+          ? Math.max(0, Math.min(10_000, Math.floor(Number(data.lowStockThreshold))))
+          : 5,
       featured: data.featured === true,
       active: data.active !== false,
       specs: Array.isArray(data.specs) ? data.specs.map(String).slice(0, 20) : [],

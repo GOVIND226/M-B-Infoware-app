@@ -41,6 +41,7 @@ export {
   transitionOrderState,
   verifyCodPaymentCollection,
   adjustProductStock,
+  manageStockReservation,
   upsertProductMetadata,
   updateProductPricing,
   respondToQuote,
@@ -54,6 +55,14 @@ export {
   upsertTaxProfile,
   issueGstInvoice,
 } from "./adminOperations";
+
+export {
+  upsertSupplier,
+  savePurchaseOrder,
+  recordGoodsReceivedNote,
+  recordPurchaseInvoice,
+  recordSupplierPayment,
+} from "./purchasingOperations";
 
 initializeApp();
 

@@ -1856,6 +1856,85 @@ test("27. Privilege escalation denied: employee cannot self-elevate, mustChangeP
   await assertFails(aliceDb.collection("product_financials").doc("prod_esc_1").get());
 });
 
+// 28. Phase 9 RBAC Isolation: Operational Purchasing vs Owner-Only Wholesale Financials
+test("28. Phase 9 Purchasing RBAC: staff reads operational PO/GRN/suppliers only; Owner-only financials isolated; zero direct writes", async () => {
+  const ownerDb = testEnv.authenticatedContext(ADMIN_UID, {
+    email: ADMIN_EMAIL,
+    email_verified: true,
+    role: "OWNER",
+    staffActive: true,
+  }).firestore();
+  const buyerDb = testEnv.authenticatedContext("emp_buyer_1", {
+    email: "buyer@mbinfoware.in",
+    email_verified: true,
+    role: "EMPLOYEE",
+    staffActive: true,
+  }).firestore();
+  const viewerDb = testEnv.authenticatedContext("emp_viewer_1", {
+    email: "viewer@mbinfoware.in",
+    email_verified: true,
+    role: "EMPLOYEE",
+    staffActive: true,
+  }).firestore();
+  const now = pastTime(3000);
+
+  await assertSucceeds(
+    ownerDb.collection("admins").doc("emp_buyer_1").set({
+      email: "buyer@mbinfoware.in",
+      displayName: "Buyer Staff",
+      role: "EMPLOYEE",
+      active: true,
+      mustChangePassword: false,
+      permissions: { SUPPLIERS_MANAGE: true, PURCHASES_MANAGE: true },
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    ownerDb.collection("admins").doc("emp_viewer_1").set({
+      email: "viewer@mbinfoware.in",
+      displayName: "Order Viewer",
+      role: "EMPLOYEE",
+      active: true,
+      mustChangePassword: false,
+      permissions: { ORDERS_VIEW: true },
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Authorized buyer can read operational collections
+  await assertSucceeds(buyerDb.collection("suppliers").get());
+  await assertSucceeds(buyerDb.collection("purchase_orders").get());
+  await assertSucceeds(buyerDb.collection("goods_received_notes").get());
+
+  // Unrelated employee CANNOT read operational purchasing collections
+  await assertFails(viewerDb.collection("suppliers").get());
+  await assertFails(viewerDb.collection("purchase_orders").get());
+  await assertFails(viewerDb.collection("goods_received_notes").get());
+
+  // Buyer WITH SUPPLIERS_MANAGE + PURCHASES_MANAGE is 100% DENIED from Owner-only financials
+  await assertFails(buyerDb.collection("supplier_financials").doc("sup_1").get());
+  await assertFails(buyerDb.collection("supplier_ledger_entries").get());
+  await assertFails(buyerDb.collection("purchase_order_financials").doc("po_1").get());
+  await assertFails(buyerDb.collection("purchase_invoices").get());
+  await assertFails(buyerDb.collection("supplier_payments").get());
+
+  // Owner CAN read Owner-only financials
+  await assertSucceeds(ownerDb.collection("supplier_financials").doc("sup_1").get());
+  await assertSucceeds(ownerDb.collection("supplier_ledger_entries").get());
+  await assertSucceeds(ownerDb.collection("purchase_order_financials").doc("po_1").get());
+  await assertSucceeds(ownerDb.collection("purchase_invoices").get());
+  await assertSucceeds(ownerDb.collection("supplier_payments").get());
+
+  // Direct client writes denied even for OWNER (must use Cloud Functions)
+  await assertFails(ownerDb.collection("suppliers").doc("sup_1").set({ name: "Test" }));
+  await assertFails(ownerDb.collection("purchase_orders").doc("po_1").set({ status: "DRAFT" }));
+  await assertFails(ownerDb.collection("goods_received_notes").doc("grn_1").set({ poId: "po_1" }));
+  await assertFails(ownerDb.collection("purchase_invoices").doc("pinv_1").set({ grandTotalPaise: 100 }));
+  await assertFails(ownerDb.collection("purchase_invoice_keys").doc("k1").get());
+});
+
 
 
 
