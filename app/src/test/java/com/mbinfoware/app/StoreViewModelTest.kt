@@ -26,6 +26,7 @@ import com.mbinfoware.app.ui.viewmodel.StoreViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -80,17 +81,43 @@ class StoreViewModelTest {
         override fun observeUserProfile(uid: String): Flow<UserProfile?> =
             flowOf(UserProfile(id = uid, userId = uid, name = "Govind", email = "govind@example.com", onboardingCompleted = false))
 
-        override fun observeCart(uid: String): Flow<List<CartEntry>> = flowOf(emptyList())
+        val cartFlow = MutableStateFlow<List<CartEntry>>(emptyList())
+        val ordersFlow = MutableStateFlow<List<OrderRecord>>(emptyList())
+        var placeOrderHandler: (suspend (String) -> Result<OrderRecord>)? = null
+
+        override fun observeCart(uid: String): Flow<List<CartEntry>> = cartFlow
         override fun observeAddresses(uid: String): Flow<List<SavedAddress>> = flowOf(emptyList())
         override fun observeWishlist(uid: String): Flow<Set<String>> = flowOf(emptySet())
         override fun observeSecurityLogs(uid: String): Flow<List<SecurityAuditLog>> = flowOf(emptyList())
-        override fun observeOrders(uid: String): Flow<List<OrderRecord>> = flowOf(emptyList())
+        override fun observeOrders(uid: String): Flow<List<OrderRecord>> = ordersFlow
         override fun observeQuotes(uid: String): Flow<List<QuoteRequest>> = flowOf(emptyList())
         override fun observeAiChatMessages(uid: String): Flow<List<AiChatMessageRecord>> = flowOf(emptyList())
         override fun observeStoreContactSettings(): Flow<StoreContactSettings> = flowOf(StoreContactSettings())
         override fun observeServiceAreaConfig(): Flow<ServiceAreaConfig> = flowOf(ServiceAreaConfig.DEFAULT)
         override suspend fun seedCatalogIfBootstrapAdmin(): Result<Unit> = Result.success(Unit)
         override suspend fun syncFcmToken(uid: String): Result<Unit> = Result.success(Unit)
+        override suspend fun appendSecurityLog(uid: String, eventType: String, status: String, details: String): Result<Unit> =
+            Result.success(Unit)
+
+        override suspend fun placeOrder(
+            uid: String,
+            cartItems: List<CartEntry>,
+            customerName: String,
+            customerEmail: String,
+            customerPhone: String,
+            customerAddress: String,
+            customerCity: String,
+            customerPincode: String,
+            paymentMethod: String,
+            deliveryNote: String,
+            customerGstin: String,
+            idempotencyKey: String,
+            liveCatalog: List<Product>,
+            serviceAreaConfig: ServiceAreaConfig
+        ): Result<OrderRecord> {
+            return placeOrderHandler?.invoke(idempotencyKey)
+                ?: Result.failure(IllegalStateException("Not configured"))
+        }
 
         var acceptedQuoteIds = mutableListOf<String>()
 
@@ -330,5 +357,64 @@ class StoreViewModelTest {
 
         assertEquals(1, repo.profileUpdatesCount)
         assertEquals(1, repo.addedAddressesCount)
+    }
+
+    @Test
+    fun placeOrder_recoversToOrderConfirmationWhenServerCommitsAndClearsCartBeforeTimeout() = runTest(testDispatcher) {
+        val repo = FakeStoreRepository()
+        val prod = DefaultCatalogSeeds.products.first()
+        repo.cartFlow.value = listOf(
+            CartEntry(
+                productId = prod.id,
+                productName = prod.name,
+                category = prod.category,
+                price = prod.price,
+                mrp = prod.mrp,
+                quantity = 1L
+            )
+        )
+        repo.placeOrderHandler = { key ->
+            val orderId = "ord_${key.lowercase()}"
+            // Simulate Cloud Function committing order + clearing cart before client HTTP timeout
+            repo.cartFlow.value = emptyList()
+            repo.ordersFlow.value = listOf(
+                OrderRecord(
+                    id = orderId,
+                    userId = "user_101",
+                    orderNumber = "ORD-2026-01001",
+                    status = "Placed",
+                    total = prod.price,
+                    itemsCount = 1L,
+                    itemsSummary = "${prod.name} x1"
+                )
+            )
+            Result.failure(IllegalStateException("Timed out"))
+        }
+
+        val vm = StoreViewModel(
+            repository = repo,
+            currentUserId = "user_101",
+            aiAssistant = noopAiAssistant,
+            currentAuthUserProvider = { null }
+        )
+        advanceUntilIdle()
+        vm.navigateTo(AppPage.CHECKOUT)
+
+        vm.placeOrder(
+            name = "Govind Patadia",
+            email = "govind@example.com",
+            phone = "9426218263",
+            address = "Mega Mall",
+            city = "Surendranagar",
+            pincode = "363001",
+            paymentMethod = "Cash on Delivery",
+            deliveryNote = ""
+        )
+        advanceUntilIdle()
+
+        assertEquals(AppPage.ORDER_CONFIRMATION, vm.uiState.value.currentPage)
+        assertNotNull(vm.uiState.value.lastConfirmedOrder)
+        assertFalse(vm.uiState.value.isBusy)
+        assertNull(vm.uiState.value.pendingCheckoutOrderId)
     }
 }

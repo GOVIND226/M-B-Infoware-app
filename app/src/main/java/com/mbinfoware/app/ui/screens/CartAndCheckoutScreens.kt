@@ -58,6 +58,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -346,7 +347,23 @@ fun CheckoutScreen(
     val isOutOfZone = pincodeEvaluation.status == PincodeServiceabilityStatus.OUT_OF_ZONE
     val gstinValid = InputValidators.isValidOptionalGstin(customerGstin)
 
-    val canSubmit = !state.isBusy &&
+    // Snapshot the cart while submitting so clearing the cart server-side never flashes "0 items / ₹0"
+    var lastNonEmptyCart by remember { mutableStateOf(state.cartItems) }
+    if (state.cartItems.isNotEmpty()) {
+        lastNonEmptyCart = state.cartItems
+    }
+    val isSubmittingOrder = state.isBusy
+    val keepCartSnapshot = state.isBusy || (state.cartItems.isEmpty() && state.pendingCheckoutOrderId != null)
+    val effectiveCartItems = if (state.cartItems.isNotEmpty() || !keepCartSnapshot) {
+        state.cartItems
+    } else {
+        lastNonEmptyCart
+    }
+    val effectiveTotals = remember(effectiveCartItems) {
+        InputValidators.calculateOrderTotals(effectiveCartItems)
+    }
+
+    val canSubmit = !isSubmittingOrder &&
         state.cartItems.isNotEmpty() &&
         gstinValid &&
         InputValidators.isValidCheckoutInput(
@@ -711,19 +728,19 @@ fun CheckoutScreen(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("4. Final Total (${state.cartCount} items)", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = InkPrimary)
-                        BillRow("Items Total (incl. 18% GST)", formatInr(state.cartGrossItemsTotal))
-                        BillRow("  • Taxable Value", formatInr(state.cartSubtotal), InkMuted)
-                        BillRow("  • CGST (9%) + SGST (9%)", "${formatInr(state.cartCgst)} + ${formatInr(state.cartSgst)}", InkMuted)
+                        Text("4. Final Total (${effectiveTotals.itemsCount} items)", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = InkPrimary)
+                        BillRow("Items Total (incl. 18% GST)", formatInr(effectiveTotals.grossItemsTotal))
+                        BillRow("  • Taxable Value", formatInr(effectiveTotals.subtotal), InkMuted)
+                        BillRow("  • CGST (9%) + SGST (9%)", "${formatInr(effectiveTotals.cgst)} + ${formatInr(effectiveTotals.sgst)}", InkMuted)
                         BillRow(
                             "Delivery",
-                            if (state.cartShipping == 0L) "FREE" else formatInr(state.cartShipping),
-                            if (state.cartShipping == 0L) ActionGreen else InkPrimary
+                            if (effectiveTotals.shipping == 0L) "FREE" else formatInr(effectiveTotals.shipping),
+                            if (effectiveTotals.shipping == 0L) ActionGreen else InkPrimary
                         )
                         HorizontalDivider(color = BorderHairline, modifier = Modifier.padding(vertical = 4.dp))
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             Text("Amount to Pay", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold), color = InkPrimary)
-                            Text(formatInr(state.cartGrandTotal), style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold), color = BrandBlue)
+                            Text(formatInr(effectiveTotals.total), style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold), color = BrandBlue)
                         }
                     }
                 }
@@ -760,14 +777,24 @@ fun CheckoutScreen(
                         .height(54.dp)
                         .testTag("checkout_place_order_button")
                 ) {
-                    if (state.isBusy) {
-                        CircularProgressIndicator(modifier = Modifier.size(22.dp), color = Color.White, strokeWidth = 2.5.dp)
+                    if (isSubmittingOrder) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(20.dp), color = Color.White, strokeWidth = 2.5.dp)
+                            Text(
+                                text = "Confirming your order...",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                color = Color.White
+                            )
+                        }
                     } else {
                         Text(
                             text = if (isOutOfZone) {
                                 "Outside Active Delivery Zone (${pincode.trim()})"
                             } else {
-                                "Confirm & Place Order • ${formatInr(state.cartGrandTotal)}"
+                                "Confirm & Place Order • ${formatInr(effectiveTotals.total)}"
                             },
                             style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
                             color = Color.White

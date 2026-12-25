@@ -577,7 +577,7 @@ open class FirestoreStoreRepository private constructor(
         }
     }
 
-    suspend fun appendSecurityLog(
+    open suspend fun appendSecurityLog(
         uid: String,
         eventType: String,
         status: String,
@@ -1170,7 +1170,7 @@ open class FirestoreStoreRepository private constructor(
 
             // 1. Primary path: invoke authoritative Mumbai (`asia-south1`) Cloud Function so live
             //    catalog prices are enforced server-side and inventory stock decrements atomically.
-            val serverOrder = tryPlaceOrderViaCloudFunction(
+            val cloudOutcome = tryPlaceOrderViaCloudFunction(
                 uid = uid,
                 cartItems = cartItems,
                 customerName = customerName,
@@ -1183,14 +1183,19 @@ open class FirestoreStoreRepository private constructor(
                 customerGstin = cleanGstin,
                 idempotencyKey = shortCode.lowercase(Locale.ROOT)
             )
-            if (serverOrder != null) {
-                appendSecurityLog(
-                    uid,
-                    "ORDER_PLACED",
-                    "SUCCESS",
-                    "Placed order ${serverOrder.orderNumber} (${serverOrder.itemsCount} items, $paymentMethod)"
-                )
-                return Result.success(serverOrder)
+            when (cloudOutcome) {
+                is CloudCheckoutOutcome.Confirmed -> {
+                    return Result.success(cloudOutcome.order)
+                }
+                is CloudCheckoutOutcome.AmbiguousFailure -> {
+                    // Server may have committed the order right as the client timed out or lost connection
+                    val existingNow = fetchExistingPlacedOrderOrNull(orderId, uid)
+                    if (existingNow != null) return Result.success(existingNow)
+                    kotlinx.coroutines.delay(700L)
+                    val existingRetry = fetchExistingPlacedOrderOrNull(orderId, uid)
+                    if (existingRetry != null) return Result.success(existingRetry)
+                }
+                CloudCheckoutOutcome.FunctionUnavailable -> Unit
             }
 
             // 2. Sandbox fallback (when Cloud Functions are not yet deployed on Spark/AI Studio):
@@ -1215,6 +1220,12 @@ open class FirestoreStoreRepository private constructor(
                     includeTopLevelGstinField = true
                 )
             } catch (e: FirebaseFirestoreException) {
+                if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                    val alreadyCreatedByServer = fetchExistingPlacedOrderOrNull(orderId, uid)
+                    if (alreadyCreatedByServer != null) {
+                        return Result.success(alreadyCreatedByServer)
+                    }
+                }
                 if (cleanGstin.isNotBlank() && e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
                     val fallbackNote = buildString {
                         append("Buyer GSTIN: $cleanGstin")
@@ -1242,7 +1253,6 @@ open class FirestoreStoreRepository private constructor(
                 }
             }
 
-            appendSecurityLog(uid, "ORDER_PLACED", "SUCCESS", "Placed order ${placedRecord.orderNumber} (${placedRecord.itemsCount} items, $paymentMethod)")
             Result.success(placedRecord)
         } catch (e: CancellationException) {
             throw e
@@ -1379,6 +1389,27 @@ open class FirestoreStoreRepository private constructor(
         )
     }
 
+    private sealed interface CloudCheckoutOutcome {
+        data class Confirmed(val order: OrderRecord) : CloudCheckoutOutcome
+        data object FunctionUnavailable : CloudCheckoutOutcome
+        data class AmbiguousFailure(val cause: Throwable?) : CloudCheckoutOutcome
+    }
+
+    private suspend fun fetchExistingPlacedOrderOrNull(orderId: String, expectedUid: String): OrderRecord? {
+        return runCatching {
+            val snap = withTimeout(6_000L) {
+                db.collection("orders").document(orderId).get().await()
+            }
+            if (snap.exists() && snap.getString("userId") == expectedUid) {
+                snap.safeToObject(OrderRecord::class.java)?.let {
+                    if (it.id.isBlank()) it.copy(id = snap.id) else it
+                }
+            } else {
+                null
+            }
+        }.getOrNull()
+    }
+
     private suspend fun tryPlaceOrderViaCloudFunction(
         uid: String,
         cartItems: List<CartEntry>,
@@ -1391,7 +1422,7 @@ open class FirestoreStoreRepository private constructor(
         deliveryNote: String,
         customerGstin: String,
         idempotencyKey: String
-    ): OrderRecord? {
+    ): CloudCheckoutOutcome {
         return try {
             val payload = hashMapOf<String, Any>(
                 "items" to cartItems.map { mapOf("productId" to it.productId, "quantity" to it.quantity) },
@@ -1405,42 +1436,48 @@ open class FirestoreStoreRepository private constructor(
                 "customerGstin" to customerGstin,
                 "idempotencyKey" to idempotencyKey
             )
-            val raw = withTimeout(12_000L) {
+            val raw = withTimeout(25_000L) {
                 Firebase.functions("asia-south1")
                     .getHttpsCallable("placeOrder")
                     .call(payload)
                     .await()
                     .data
             }
-            val map = raw as? Map<*, *> ?: return null
-            OrderRecord(
-                id = (map["orderId"] as? String).orEmpty().ifBlank { "ord_$idempotencyKey" },
-                userId = uid,
-                orderNumber = (map["orderNumber"] as? String).orEmpty().ifBlank { "ORD-${idempotencyKey.uppercase(Locale.ROOT)}" },
-                status = (map["status"] as? String) ?: "Placed",
-                paymentMethod = (map["paymentMethod"] as? String) ?: InputValidators.PAYMENT_CASH_ON_DELIVERY,
-                deliveryNote = (map["deliveryNote"] as? String)?.takeIf { it.isNotBlank() },
-                customerGstin = (map["customerGstin"] as? String)?.takeIf { it.isNotBlank() },
-                subtotal = (map["subtotal"] as? Number)?.toLong() ?: 0L,
-                gst = (map["gst"] as? Number)?.toLong() ?: 0L,
-                shipping = (map["shipping"] as? Number)?.toLong() ?: 0L,
-                total = (map["total"] as? Number)?.toLong() ?: 0L,
-                itemsCount = (map["itemsCount"] as? Number)?.toLong() ?: 0L,
-                itemsSummary = (map["itemsSummary"] as? String).orEmpty(),
-                customerName = customerName.trim(),
-                customerEmail = customerEmail.trim(),
-                customerPhone = customerPhone.trim(),
-                customerAddress = customerAddress.trim(),
-                customerCity = customerCity.trim(),
-                customerPincode = customerPincode.trim()
+            val map = raw as? Map<*, *> ?: return CloudCheckoutOutcome.AmbiguousFailure(null)
+            CloudCheckoutOutcome.Confirmed(
+                OrderRecord(
+                    id = (map["orderId"] as? String).orEmpty().ifBlank { "ord_$idempotencyKey" },
+                    userId = uid,
+                    orderNumber = (map["orderNumber"] as? String).orEmpty().ifBlank { "ORD-${idempotencyKey.uppercase(Locale.ROOT)}" },
+                    status = (map["status"] as? String) ?: "Placed",
+                    paymentMethod = (map["paymentMethod"] as? String) ?: InputValidators.PAYMENT_CASH_ON_DELIVERY,
+                    deliveryNote = (map["deliveryNote"] as? String)?.takeIf { it.isNotBlank() },
+                    customerGstin = (map["customerGstin"] as? String)?.takeIf { it.isNotBlank() },
+                    subtotal = (map["subtotal"] as? Number)?.toLong() ?: 0L,
+                    gst = (map["gst"] as? Number)?.toLong() ?: 0L,
+                    shipping = (map["shipping"] as? Number)?.toLong() ?: 0L,
+                    total = (map["total"] as? Number)?.toLong() ?: 0L,
+                    itemsCount = (map["itemsCount"] as? Number)?.toLong() ?: 0L,
+                    itemsSummary = (map["itemsSummary"] as? String).orEmpty(),
+                    customerName = customerName.trim(),
+                    customerEmail = customerEmail.trim(),
+                    customerPhone = customerPhone.trim(),
+                    customerAddress = customerAddress.trim(),
+                    customerCity = customerCity.trim(),
+                    customerPincode = customerPincode.trim()
+                )
             )
         } catch (e: CancellationException) {
             if (e !is TimeoutCancellationException) throw e
-            null
+            CloudCheckoutOutcome.AmbiguousFailure(e)
         } catch (e: FirebaseFunctionsException) {
             when (e.code) {
                 FirebaseFunctionsException.Code.INVALID_ARGUMENT,
-                FirebaseFunctionsException.Code.RESOURCE_EXHAUSTED -> throw IllegalStateException(e.message ?: "Order validation failed.", e)
+                FirebaseFunctionsException.Code.RESOURCE_EXHAUSTED,
+                FirebaseFunctionsException.Code.UNAUTHENTICATED,
+                FirebaseFunctionsException.Code.PERMISSION_DENIED,
+                FirebaseFunctionsException.Code.OUT_OF_RANGE ->
+                    throw IllegalStateException(e.message ?: "Order validation failed.", e)
                 FirebaseFunctionsException.Code.FAILED_PRECONDITION -> {
                     val msg = e.message.orEmpty()
                     if (msg.contains("stock", ignoreCase = true) ||
@@ -1450,12 +1487,14 @@ open class FirestoreStoreRepository private constructor(
                     ) {
                         throw IllegalStateException(msg, e)
                     }
-                    null
+                    CloudCheckoutOutcome.AmbiguousFailure(e)
                 }
-                else -> null
+                FirebaseFunctionsException.Code.NOT_FOUND,
+                FirebaseFunctionsException.Code.UNIMPLEMENTED -> CloudCheckoutOutcome.FunctionUnavailable
+                else -> CloudCheckoutOutcome.AmbiguousFailure(e)
             }
-        } catch (_: Exception) {
-            null
+        } catch (e: Exception) {
+            CloudCheckoutOutcome.AmbiguousFailure(e)
         }
     }
 

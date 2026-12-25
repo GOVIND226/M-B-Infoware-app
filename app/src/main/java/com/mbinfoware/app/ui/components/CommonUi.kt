@@ -545,6 +545,21 @@ fun BlinkitProductCard(
                 overflow = TextOverflow.Ellipsis
             )
 
+            if (product.shortSpec.isNotBlank() && !product.shortSpec.equals("Genuine Product", ignoreCase = true)) {
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = product.shortSpec,
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 12.5.sp,
+                        lineHeight = 17.sp
+                    ),
+                    color = InkSecondary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
             Spacer(modifier = Modifier.height(6.dp))
 
             Row(

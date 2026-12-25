@@ -125,8 +125,8 @@ import java.util.Locale
  * Full-page e-commerce Product Detail Screen designed for rich Admin App product management:
  * - Edge-to-edge swipeable multi-photo carousel ([HorizontalPager]) with zero wasted blank margins,
  *   photo counter pill, animated dot indicators, clickable thumbnail strip, and full-screen zoom viewer.
- * - Renders all Admin-configurable product sections: Brand/SKU/HSN, GST-inclusive pricing & savings,
- *   local Surendranagar express delivery badge, Key Highlights, Detailed Overview (`longDescription`),
+ * - Renders all Admin-configurable product sections: Brand/Category/HSN, GST-inclusive pricing & savings,
+ *   local Surendranagar express delivery badge, prominent Key Features & Specs, Detailed Overview (`longDescription`),
  *   2-column Technical Specifications table (`technicalSpecs`), What's in the Box (`inTheBox`),
  *   Official Warranty & Support (`warrantySummary`), and Customer Reviews.
  * - Sticky top navigation bar (Back, Share, Wishlist) and sticky bottom action bar (Bulk Price + Cart).
@@ -644,11 +644,10 @@ fun ProductDetailScreen(
                                 val metaLabel = buildString {
                                     if (product.brand.isNotBlank()) append("${product.brand} • ")
                                     append(product.category)
-                                    if (product.sku.isNotBlank()) append(" • SKU ${product.sku}")
                                 }
                                 Text(
                                     text = metaLabel,
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                                     color = palette.primary,
                                     modifier = Modifier.weight(1f)
                                 )
@@ -688,12 +687,70 @@ fun ProductDetailScreen(
                                 color = InkPrimary
                             )
 
-                            if (product.shortSpec.isNotBlank()) {
-                                Text(
-                                    text = product.shortSpec,
-                                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                                    color = InkSecondary
-                                )
+                            val inlineShortFeatures = remember(product.shortSpec, product.specs) {
+                                if (product.specs.isNotEmpty() || product.shortSpec.isBlank()) {
+                                    emptyList()
+                                } else {
+                                    product.shortSpec
+                                        .split(Regex("[.•|;\\n]+"))
+                                        .map { it.trim() }
+                                        .filter { it.length >= 2 && !it.equals("Genuine Product", ignoreCase = true) }
+                                }
+                            }
+                            if (inlineShortFeatures.size >= 2) {
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = SurfaceSoft,
+                                    border = BorderStroke(1.dp, BorderHairline),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        inlineShortFeatures.forEach { feat ->
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.CheckCircle,
+                                                    contentDescription = null,
+                                                    tint = ActionGreen,
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                                Spacer(modifier = Modifier.width(10.dp))
+                                                Text(
+                                                    text = feat,
+                                                    style = MaterialTheme.typography.titleMedium.copy(
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        fontSize = 16.5.sp,
+                                                        lineHeight = 23.sp
+                                                    ),
+                                                    color = InkPrimary
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            } else if (product.shortSpec.isNotBlank() && !product.shortSpec.equals("Genuine Product", ignoreCase = true)) {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = SurfaceSoft,
+                                    border = BorderStroke(1.dp, BorderHairline),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = product.shortSpec,
+                                        style = MaterialTheme.typography.titleMedium.copy(
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 16.5.sp,
+                                            lineHeight = 23.sp
+                                        ),
+                                        color = InkPrimary,
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                                    )
+                                }
                             }
 
                             Spacer(modifier = Modifier.height(4.dp))
@@ -773,7 +830,7 @@ fun ProductDetailScreen(
                     }
                 }
 
-                // 3. Key Highlights (`product.specs`)
+                // 3. Key Features & Specs (`product.specs`)
                 if (product.specs.isNotEmpty()) {
                     item(key = "key_highlights_card") {
                         Card(
@@ -789,29 +846,40 @@ fun ProductDetailScreen(
                                 verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 Text(
-                                    text = "Key Highlights",
-                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                    text = "Key Features & Specs",
+                                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
                                     color = InkPrimary
                                 )
                                 product.specs.forEach { spec ->
-                                    Row(
-                                        verticalAlignment = Alignment.Top,
+                                    Surface(
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = SurfaceSoft,
+                                        border = BorderStroke(1.dp, BorderHairline),
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.CheckCircle,
-                                            contentDescription = null,
-                                            tint = ActionGreen,
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
                                             modifier = Modifier
-                                                .padding(top = 2.dp)
-                                                .size(18.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(10.dp))
-                                        Text(
-                                            text = spec,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = InkPrimary
-                                        )
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 14.dp, vertical = 12.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.CheckCircle,
+                                                contentDescription = null,
+                                                tint = ActionGreen,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(10.dp))
+                                            Text(
+                                                text = spec,
+                                                style = MaterialTheme.typography.bodyLarge.copy(
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    fontSize = 16.sp,
+                                                    lineHeight = 23.sp
+                                                ),
+                                                color = InkPrimary
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -820,7 +888,14 @@ fun ProductDetailScreen(
                 }
 
                 // 4. Detailed Product Overview (`description` + Admin `longDescription`)
-                if (product.description.isNotBlank() || product.longDescription.isNotBlank()) {
+                val cleanDesc = product.description.trim().takeUnless {
+                    it.equals("${product.name.trim()} — Genuine M B Infoware product", ignoreCase = true) ||
+                        it.equals("Genuine Product", ignoreCase = true)
+                }.orEmpty()
+                val cleanLongDesc = product.longDescription.trim().takeUnless {
+                    it.equals(cleanDesc, ignoreCase = true)
+                }.orEmpty()
+                if (cleanDesc.isNotBlank() || cleanLongDesc.isNotBlank()) {
                     item(key = "detailed_overview_card") {
                         Card(
                             shape = RoundedCornerShape(22.dp),
@@ -836,22 +911,26 @@ fun ProductDetailScreen(
                             ) {
                                 Text(
                                     text = "Product Description",
-                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
                                     color = InkPrimary
                                 )
-                                if (product.description.isNotBlank()) {
+                                if (cleanDesc.isNotBlank()) {
                                     Text(
-                                        text = product.description,
-                                        style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 22.sp),
+                                        text = cleanDesc,
+                                        style = MaterialTheme.typography.bodyLarge.copy(
+                                            fontSize = 15.5.sp,
+                                            lineHeight = 24.sp
+                                        ),
                                         color = InkPrimary
                                     )
                                 }
-                                if (product.longDescription.isNotBlank() &&
-                                    product.longDescription.trim() != product.description.trim()
-                                ) {
+                                if (cleanLongDesc.isNotBlank()) {
                                     Text(
-                                        text = product.longDescription,
-                                        style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 22.sp),
+                                        text = cleanLongDesc,
+                                        style = MaterialTheme.typography.bodyLarge.copy(
+                                            fontSize = 15.5.sp,
+                                            lineHeight = 24.sp
+                                        ),
                                         color = InkSecondary
                                     )
                                 }
@@ -877,7 +956,7 @@ fun ProductDetailScreen(
                             ) {
                                 Text(
                                     text = "Technical Specifications",
-                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
                                     color = InkPrimary
                                 )
                                 Surface(
@@ -897,18 +976,26 @@ fun ProductDetailScreen(
                                                     modifier = Modifier
                                                         .fillMaxWidth()
                                                         .background(rowBg)
-                                                        .padding(horizontal = 14.dp, vertical = 11.dp),
+                                                        .padding(horizontal = 14.dp, vertical = 13.dp),
                                                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                                                 ) {
                                                     Text(
                                                         text = key,
-                                                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                                                        style = MaterialTheme.typography.bodyMedium.copy(
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            fontSize = 14.5.sp,
+                                                            lineHeight = 20.sp
+                                                        ),
                                                         color = InkSecondary,
                                                         modifier = Modifier.weight(0.4f)
                                                     )
                                                     Text(
                                                         text = value,
-                                                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold),
+                                                        style = MaterialTheme.typography.bodyMedium.copy(
+                                                            fontWeight = FontWeight.Bold,
+                                                            fontSize = 14.5.sp,
+                                                            lineHeight = 20.sp
+                                                        ),
                                                         color = InkPrimary,
                                                         modifier = Modifier.weight(0.6f)
                                                     )
@@ -916,12 +1003,16 @@ fun ProductDetailScreen(
                                             } else {
                                                 Text(
                                                     text = rawRow,
-                                                    style = MaterialTheme.typography.bodySmall,
+                                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                                        fontWeight = FontWeight.Medium,
+                                                        fontSize = 14.5.sp,
+                                                        lineHeight = 20.sp
+                                                    ),
                                                     color = InkPrimary,
                                                     modifier = Modifier
                                                         .fillMaxWidth()
                                                         .background(rowBg)
-                                                        .padding(horizontal = 14.dp, vertical = 11.dp)
+                                                        .padding(horizontal = 14.dp, vertical = 13.dp)
                                                 )
                                             }
                                             if (idx < product.technicalSpecs.lastIndex) {

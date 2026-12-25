@@ -94,6 +94,7 @@ data class StoreUiState(
     val activeInvoiceItems: List<OrderLineItem> = emptyList(),
     val lastConfirmedOrder: OrderRecord? = null,
     val lastConfirmedItems: List<OrderLineItem> = emptyList(),
+    val pendingCheckoutOrderId: String? = null,
     val storeContactSettings: StoreContactSettings = StoreContactSettings(),
     val detectedLocation: DetectedLocationAddress? = null,
     val snackbarMessage: String? = null,
@@ -290,7 +291,31 @@ class StoreViewModel(
         streamsScope.launch {
             repository.observeOrders(currentUserId)
                 .catch { handleStreamError("orders", it) }
-                .collect { orders -> _uiState.update { it.copy(orders = orders) } }
+                .collect { orders ->
+                    _uiState.update { st ->
+                        val pendingId = st.pendingCheckoutOrderId
+                        val matched = if (pendingId != null && st.currentPage == AppPage.CHECKOUT) {
+                            orders.firstOrNull { it.id == pendingId }
+                        } else {
+                            null
+                        }
+                        if (matched != null) {
+                            st.copy(
+                                orders = orders,
+                                isBusy = false,
+                                pendingCheckoutOrderId = null,
+                                lastConfirmedOrder = matched,
+                                currentPage = AppPage.ORDER_CONFIRMATION,
+                                pageHistory = st.pageHistory.filterNot { p ->
+                                    p == AppPage.CHECKOUT || p == AppPage.ORDER_CONFIRMATION
+                                },
+                                snackbarMessage = "Order ${matched.orderNumber} confirmed!"
+                            )
+                        } else {
+                            st.copy(orders = orders)
+                        }
+                    }
+                }
         }
 
         streamsScope.launch {
@@ -950,8 +975,25 @@ class StoreViewModel(
 
         val currentCatalog = _uiState.value.products
         val currentAreas = _uiState.value.serviceAreaConfig
+        val confirmedItems = currentCart.map {
+            OrderLineItem(
+                userId = currentUserId,
+                orderId = expectedOrderId,
+                productId = it.productId,
+                productName = it.productName,
+                category = it.category,
+                price = it.price,
+                quantity = it.quantity
+            )
+        }
         viewModelScope.launch {
-            _uiState.update { it.copy(isBusy = true) }
+            _uiState.update {
+                it.copy(
+                    isBusy = true,
+                    pendingCheckoutOrderId = expectedOrderId,
+                    lastConfirmedItems = confirmedItems
+                )
+            }
             repository.placeOrder(
                 uid = currentUserId,
                 cartItems = currentCart,
@@ -968,6 +1010,17 @@ class StoreViewModel(
                 liveCatalog = currentCatalog,
                 serviceAreaConfig = currentAreas
             ).onSuccess { order ->
+                // Non-blocking audit log so telemetry never delays OrderConfirmationScreen
+                streamsScope.launch {
+                    runCatching {
+                        repository.appendSecurityLog(
+                            currentUserId,
+                            "ORDER_PLACED",
+                            "SUCCESS",
+                            "Placed order ${order.orderNumber} (${order.itemsCount} items, $paymentMethod)"
+                        )
+                    }
+                }
                 // If the customer had not saved an address yet (e.g. used current location fallback),
                 // automatically save it so future checkouts are 1-tap.
                 if (_uiState.value.addresses.isEmpty() && InputValidators.isValidAddressInput(name, phone, address, city, pincode)) {
@@ -986,20 +1039,10 @@ class StoreViewModel(
                         )
                     }
                 }
-                val confirmedItems = currentCart.map {
-                    OrderLineItem(
-                        userId = currentUserId,
-                        orderId = order.id,
-                        productId = it.productId,
-                        productName = it.productName,
-                        category = it.category,
-                        price = it.price,
-                        quantity = it.quantity
-                    )
-                }
                 _uiState.update {
                     it.copy(
                         isBusy = false,
+                        pendingCheckoutOrderId = null,
                         lastConfirmedOrder = order,
                         lastConfirmedItems = confirmedItems,
                         currentPage = AppPage.ORDER_CONFIRMATION,
@@ -1008,11 +1051,34 @@ class StoreViewModel(
                     )
                 }
             }.onFailure { err ->
-                _uiState.update {
-                    it.copy(
-                        isBusy = false,
-                        snackbarMessage = err.localizedMessage ?: "Order placement failed"
-                    )
+                val cur = _uiState.value
+                val alreadyNavigated = cur.currentPage == AppPage.ORDER_CONFIRMATION &&
+                    cur.lastConfirmedOrder?.id == expectedOrderId
+                if (alreadyNavigated) return@onFailure
+
+                val liveOrder = cur.orders.firstOrNull { it.id == expectedOrderId }
+                if (liveOrder != null) {
+                    _uiState.update {
+                        it.copy(
+                            isBusy = false,
+                            pendingCheckoutOrderId = null,
+                            lastConfirmedOrder = liveOrder,
+                            lastConfirmedItems = confirmedItems,
+                            currentPage = AppPage.ORDER_CONFIRMATION,
+                            pageHistory = it.pageHistory.filterNot { p ->
+                                p == AppPage.CHECKOUT || p == AppPage.ORDER_CONFIRMATION
+                            },
+                            snackbarMessage = "Order ${liveOrder.orderNumber} confirmed!"
+                        )
+                    }
+                } else {
+                    _uiState.update {
+                        it.copy(
+                            isBusy = false,
+                            pendingCheckoutOrderId = expectedOrderId,
+                            snackbarMessage = err.localizedMessage ?: "Order placement failed"
+                        )
+                    }
                 }
             }
         }

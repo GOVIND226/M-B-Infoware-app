@@ -1221,5 +1221,41 @@ service cloud.firestore {
 
       allow delete: if false;
     }
+
+    // 13. ToolLab-Style 4x6 Shipping Labels & Shipments (Operational: Owner & Employees)
+    match /shipments/{shipmentId} {
+      allow get: if isAdmin();
+      allow list: if isStaffOrOwner();
+
+      allow create, update: if isSignedIn() &&
+                               isValidId(shipmentId) &&
+                               isAdmin() &&
+                               incoming().keys().hasAll(['orderId', 'orderNumber', 'courierName', 'awbNumber', 'updatedAt']) &&
+                               incoming().keys().hasOnly([
+                                 'orderId', 'orderNumber', 'courierProviderId', 'courierName', 'awbNumber',
+                                 'paymentBannerMode', 'weightText', 'dimensionsText', 'boxCount',
+                                 'shippingChargesInr', 'trackingUrl', 'senderName', 'senderAddress',
+                                 'senderCityLine', 'senderPhone', 'status', 'createdAt', 'updatedAt'
+                               ]) &&
+                               incoming().orderId is string && incoming().orderId.size() >= 1 && incoming().orderId.size() <= 128 &&
+                               incoming().orderNumber is string && incoming().orderNumber.size() >= 2 && incoming().orderNumber.size() <= 40 &&
+                               incoming().courierName is string && incoming().courierName.size() >= 2 && incoming().courierName.size() <= 80 &&
+                               incoming().awbNumber is string && incoming().awbNumber.size() >= 1 && incoming().awbNumber.size() <= 64 &&
+                               (!('paymentBannerMode' in incoming()) || incoming().paymentBannerMode in ['COD', 'PREPAID']) &&
+                               (!('boxCount' in incoming()) || (incoming().boxCount is int && incoming().boxCount >= 1 && incoming().boxCount <= 50)) &&
+                               (!('weightText' in incoming()) || (incoming().weightText is string && incoming().weightText.size() <= 40)) &&
+                               (!('dimensionsText' in incoming()) || (incoming().dimensionsText is string && incoming().dimensionsText.size() <= 80)) &&
+                               isValidTimestamp(incoming().updatedAt);
+
+      allow delete: if isStoreOwner();
+    }
+
+    // 14. Courier Provider Presets for 4x6 Shipping Labels (Admin-Readable; Owner-Only Writes)
+    match /store_settings/courier_providers {
+      allow get: if isAdmin();
+      allow list: if false;
+      allow create, update: if isStoreOwner();
+      allow delete: if false;
+    }
   }
 }

@@ -255,9 +255,32 @@ export const placeOrder = onCall(
       throw new HttpsError("invalid-argument", "Invalid 15-character buyer GSTIN.");
     }
 
-    const store = db();
+    // Validate requested cart items up front before any Firestore reads
+    const parsedLines: Array<{ productId: string; quantity: number }> = [];
+    for (const line of rawItems) {
+      const pid = String(line.productId || "").trim();
+      const qty = Math.floor(Number(line.quantity || 0));
+      if (!pid || qty < 1 || qty > 50) {
+        throw new HttpsError("invalid-argument", "Invalid item quantity.");
+      }
+      parsedLines.push({ productId: pid, quantity: qty });
+    }
 
-    const serviceAreasSnap = await store.collection("store_settings").doc("service_areas").get();
+    const store = db();
+    const oneHourAgo = Timestamp.fromMillis(Date.now() - 60 * 60 * 1000);
+
+    // Parallelize independent pre-transaction reads to minimize checkout latency
+    const [serviceAreasSnap, recentSnap] = await Promise.all([
+      store.collection("store_settings").doc("service_areas").get(),
+      store
+        .collection("orders")
+        .where("userId", "==", uid)
+        .where("createdAt", ">=", oneHourAgo)
+        .orderBy("createdAt", "desc")
+        .limit(MAX_ORDERS_PER_HOUR + 1)
+        .get(),
+    ]);
+
     const serviceAreas = serviceAreasSnap.exists ? (serviceAreasSnap.data() || {}) : {};
     const strictZoneLock = serviceAreas.strictZoneLock !== false;
     if (strictZoneLock) {
@@ -283,14 +306,6 @@ export const placeOrder = onCall(
       }
     }
 
-    const oneHourAgo = Timestamp.fromMillis(Date.now() - 60 * 60 * 1000);
-    const recentSnap = await store
-      .collection("orders")
-      .where("userId", "==", uid)
-      .where("createdAt", ">=", oneHourAgo)
-      .limit(MAX_ORDERS_PER_HOUR + 1)
-      .get();
-
     if (recentSnap.size >= MAX_ORDERS_PER_HOUR) {
       throw new HttpsError(
         "resource-exhausted",
@@ -298,9 +313,20 @@ export const placeOrder = onCall(
       );
     }
 
+    const uniquePids = Array.from(new Set(parsedLines.map((l) => l.productId)));
+
     return store.runTransaction(async (tx) => {
-      if (idempotencyKey) {
-        const existingOrder = await tx.get(store.collection("orders").doc(`ord_${idempotencyKey}`));
+      const counterRef = store.collection("counters").doc("invoices");
+      const existingOrderRef = idempotencyKey ? store.collection("orders").doc(`ord_${idempotencyKey}`) : null;
+      const prodRefs = uniquePids.map((pid) => store.collection("products").doc(pid));
+
+      // Batch all transaction reads into a single round-trip via tx.getAll
+      const refsToRead = existingOrderRef ? [existingOrderRef, counterRef, ...prodRefs] : [counterRef, ...prodRefs];
+      const snaps = await tx.getAll(...refsToRead);
+
+      let offset = 0;
+      if (existingOrderRef) {
+        const existingOrder = snaps[offset++];
         if (existingOrder.exists) {
           const ex = existingOrder.data() || {};
           return {
@@ -326,9 +352,20 @@ export const placeOrder = onCall(
         }
       }
 
-      const counterRef = store.collection("counters").doc("invoices");
-      const counterSnap = await tx.get(counterRef);
+      const counterSnap = snaps[offset++];
       const nextSeq = Number(counterSnap.data()?.seq || 1000) + 1;
+
+      const prodDataById = new Map<string, FirebaseFirestore.DocumentData>();
+      const remainingStockById = new Map<string, number>();
+      uniquePids.forEach((pid, i) => {
+        const snap = snaps[offset + i];
+        const prod = snap.data();
+        if (!snap.exists || !prod || prod.active !== true) {
+          throw new HttpsError("failed-precondition", `Product ${pid} is no longer available.`);
+        }
+        prodDataById.set(pid, prod);
+        remainingStockById.set(pid, Number(prod.stock || 0));
+      });
 
       let grossItemsTotal = 0;
       let itemsCount = 0;
@@ -341,19 +378,11 @@ export const placeOrder = onCall(
         newStock: number;
       }> = [];
 
-      for (const line of rawItems) {
-        const pid = String(line.productId || "").trim();
-        const qty = Math.floor(Number(line.quantity || 0));
-        if (!pid || qty < 1 || qty > 50) {
-          throw new HttpsError("invalid-argument", "Invalid item quantity.");
-        }
-        const prodRef = store.collection("products").doc(pid);
-        const prodSnap = await tx.get(prodRef);
-        const prod = prodSnap.data();
-        if (!prodSnap.exists || !prod || prod.active !== true) {
-          throw new HttpsError("failed-precondition", `Product ${pid} is no longer available.`);
-        }
-        const liveStock = Number(prod.stock || 0);
+      for (const line of parsedLines) {
+        const pid = line.productId;
+        const qty = line.quantity;
+        const prod = prodDataById.get(pid)!;
+        const liveStock = remainingStockById.get(pid)!;
         if (liveStock < qty) {
           throw new HttpsError("failed-precondition", `Only ${liveStock} unit(s) left in stock for ${prod.name}.`);
         }
@@ -361,6 +390,8 @@ export const placeOrder = onCall(
         if (authoritativePrice < 1) {
           throw new HttpsError("internal", `Invalid catalog price for ${prod.name}.`);
         }
+        const newStock = liveStock - qty;
+        remainingStockById.set(pid, newStock);
 
         grossItemsTotal += authoritativePrice * qty;
         itemsCount += qty;
@@ -370,7 +401,7 @@ export const placeOrder = onCall(
           category: String(prod.category || "Printers").slice(0, 40),
           price: authoritativePrice,
           quantity: qty,
-          newStock: liveStock - qty,
+          newStock,
         });
       }
 
@@ -758,6 +789,17 @@ export const onOrderWrittenNotify = onDocumentWritten(
     if (!before) {
       const items = await fetchOrderLineItemsForEmail(orderId);
       await Promise.allSettled([
+        ...(typeof after.userId === "string"
+          ? [
+              notifyCustomer(
+                after.userId,
+                `Order Confirmed: ${orderNumber}`,
+                `We received your order (${totalInr} • Cash on Delivery) and are preparing it for dispatch!`,
+                "ORDERS",
+                "mb_order_updates"
+              ),
+            ]
+          : []),
         notifyActiveStaff(
           `New Order ${orderNumber} (${totalInr})`,
           `${orderData.customerName} • ${orderData.itemsSummary}`.slice(0, 140),
@@ -1025,6 +1067,27 @@ export const syncBootstrapOwnerClaims = onCall(
   }
 );
 
+const VALID_ADMIN_PERMISSIONS = [
+  "ORDERS_VIEW",
+  "ORDERS_MANAGE",
+  "SHIPPING_MANAGE",
+  "INVENTORY_VIEW",
+  "INVENTORY_MANAGE",
+  "PRICING_EDIT",
+  "QUOTES_MANAGE",
+  "ENQUIRIES_MANAGE",
+  "FINANCE_VIEW",
+] as const;
+
+function sanitizeEmployeePermissions(raw: unknown): Record<string, boolean> {
+  const src = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const clean: Record<string, boolean> = {};
+  for (const key of VALID_ADMIN_PERMISSIONS) {
+    clean[key] = src[key] === true;
+  }
+  return clean;
+}
+
 export const createEmployeeAccount = onCall(
   { region: REGION },
   async (request) => {
@@ -1032,6 +1095,7 @@ export const createEmployeeAccount = onCall(
     const data = (request.data || {}) as Record<string, unknown>;
     const displayName = String(data.displayName || "").trim().slice(0, 80);
     const email = String(data.email || "").trim().toLowerCase();
+    const permissions = sanitizeEmployeePermissions(data.permissions);
 
     if (displayName.length < 2 || !EMAIL_REGEX.test(email) || email.length > 120) {
       throw new HttpsError("invalid-argument", "Provide a valid employee name and email address.");
@@ -1064,6 +1128,7 @@ export const createEmployeeAccount = onCall(
       role: "EMPLOYEE",
       active: true,
       mustChangePassword: true,
+      permissions,
       createdAt: FieldValue.serverTimestamp(),
       updatedAt: FieldValue.serverTimestamp(),
     });
@@ -1135,6 +1200,91 @@ export const setEmployeeAccountStatus = onCall(
     });
 
     return { ok: true, active };
+  }
+);
+
+export const updateEmployeePermissions = onCall(
+  { region: REGION },
+  async (request) => {
+    const owner = requireOwnerAuth(request);
+    const data = (request.data || {}) as Record<string, unknown>;
+    const employeeUid = String(data.employeeUid || "").trim();
+
+    if (!employeeUid) {
+      throw new HttpsError("invalid-argument", "employeeUid is required.");
+    }
+
+    const adminRef = db().collection("admins").doc(employeeUid);
+    const adminSnap = await adminRef.get();
+    if (!adminSnap.exists) {
+      throw new HttpsError("not-found", "Employee record not found.");
+    }
+
+    const permissions = sanitizeEmployeePermissions(data.permissions);
+    await adminRef.update({
+      permissions,
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+
+    await logAdminAudit({
+      actorId: owner.uid,
+      actorRole: "OWNER",
+      action: "EMPLOYEE_PERMISSIONS_UPDATED",
+      resourceType: "employee",
+      resourceId: employeeUid,
+    });
+
+    return { ok: true };
+  }
+);
+
+export const resetEmployeeTemporaryPassword = onCall(
+  { region: REGION },
+  async (request) => {
+    const owner = requireOwnerAuth(request);
+    const data = (request.data || {}) as Record<string, unknown>;
+    const employeeUid = String(data.employeeUid || "").trim();
+
+    if (!employeeUid) {
+      throw new HttpsError("invalid-argument", "employeeUid is required.");
+    }
+    if (employeeUid === owner.uid) {
+      throw new HttpsError("failed-precondition", "Cannot reset the active Owner password from this action.");
+    }
+
+    const adminRef = db().collection("admins").doc(employeeUid);
+    const adminSnap = await adminRef.get();
+    if (!adminSnap.exists) {
+      throw new HttpsError("not-found", "Employee record not found.");
+    }
+
+    const adminData = adminSnap.data() || {};
+    const targetRole: StaffRole = adminData.role === "OWNER" ? "OWNER" : "EMPLOYEE";
+    const staffActive = adminData.active !== false;
+    const temporaryPassword = generateTemporaryPassword();
+
+    await getAuth().updateUser(employeeUid, { password: temporaryPassword });
+    await getAuth().setCustomUserClaims(employeeUid, {
+      ...(targetRole === "OWNER" ? { admin: true } : {}),
+      role: targetRole,
+      staffActive,
+      mustChangePassword: true,
+    });
+
+    await adminRef.update({
+      mustChangePassword: true,
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+
+    await logAdminAudit({
+      actorId: owner.uid,
+      actorRole: "OWNER",
+      action: "EMPLOYEE_TEMP_PASSWORD_RESET",
+      resourceType: "employee",
+      resourceId: employeeUid,
+    });
+
+    return { ok: true, temporaryPassword };
   }
 );
 
@@ -1226,8 +1376,9 @@ export const getAdminDashboardStats = onCall(
     requireStaffOrOwnerAuth(request);
     const store = db();
 
-    const [ordersSnap, quotesSnap, contactsSnap] = await Promise.all([
+    const [ordersSnap, productsSnap, quotesSnap, contactsSnap] = await Promise.all([
       store.collection("orders").orderBy("createdAt", "desc").limit(500).get(),
+      store.collection("products").limit(500).get(),
       store.collection("quotes").limit(500).get(),
       store.collection("contacts").where("status", "==", "New").limit(500).get(),
     ]);
@@ -1269,15 +1420,51 @@ export const getAdminDashboardStats = onCall(
         }
       }
       if (idx < 8) {
+        const fulfillmentStage =
+          String(o.fulfillmentStage || "").trim() ||
+          (status === "Processing"
+            ? "PACKING"
+            : status === "Shipped"
+              ? "SHIPPED"
+              : status === "Delivered"
+                ? "DELIVERED"
+                : status === "Cancelled"
+                  ? "CANCELLED"
+                  : "PLACED");
         recentOrders.push({
           id: doc.id,
           orderNumber: String(o.orderNumber || doc.id),
           customerName: String(o.customerName || "Customer"),
           total: orderTotal,
           status,
+          fulfillmentStage,
         });
       }
     });
+
+    let outOfStockCount = 0;
+    let lowStockCount = 0;
+    const lowStockCandidates: Array<{ id: string; name: string; sku: string; stock: number }> = [];
+    productsSnap.docs.forEach((doc) => {
+      const p = doc.data();
+      const stock = Number(p.stock ?? 0);
+      if (stock <= 0) {
+        outOfStockCount += 1;
+      } else if (stock <= 5) {
+        lowStockCount += 1;
+      }
+      if (stock <= 5) {
+        lowStockCandidates.push({
+          id: doc.id,
+          name: String(p.name || doc.id),
+          sku: String(p.sku || ""),
+          stock,
+        });
+      }
+    });
+    const lowStockItems = lowStockCandidates
+      .sort((a, b) => a.stock - b.stock)
+      .slice(0, 6);
 
     const totalQuotes = quotesSnap.size;
     const pendingQuotes = quotesSnap.docs.filter((doc) => {
@@ -1293,6 +1480,9 @@ export const getAdminDashboardStats = onCall(
     return {
       totalOrders,
       pendingOrders,
+      lowStockCount,
+      outOfStockCount,
+      lowStockItems,
       totalRevenue,
       totalQuotes,
       pendingQuotes,
