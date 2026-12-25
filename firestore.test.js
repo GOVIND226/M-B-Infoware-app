@@ -1732,6 +1732,132 @@ test("25. Customer WriteBatch checkout succeeds cleanly for ₹13,499 GST-inclus
   await assertSucceeds(batch.commit());
 });
 
+// 26. Granular RBAC, /admins permissions map, owner-only cost collections & immutable ledgers
+test("26. Granular RBAC: /admins permissions map, immediate deactivation, cost isolation & immutable ledgers", async () => {
+  const ownerDb = testEnv.authenticatedContext(ADMIN_UID, {
+    email: ADMIN_EMAIL,
+    email_verified: true,
+    role: "OWNER",
+    staffActive: true,
+  }).firestore();
+  const empDb = testEnv.authenticatedContext("emp_perm_1", {
+    email: "perm@mbinfoware.in",
+    email_verified: true,
+    role: "EMPLOYEE",
+    staffActive: true,
+  }).firestore();
+  const now = pastTime(3000);
+
+  // Owner can store permissions map on /admins/{uid}
+  await assertSucceeds(
+    ownerDb.collection("admins").doc("emp_perm_1").set({
+      email: "perm@mbinfoware.in",
+      displayName: "Ops Staff",
+      role: "EMPLOYEE",
+      active: true,
+      mustChangePassword: false,
+      permissions: { INVENTORY_MANAGE: true, PRICING_EDIT: false, ORDERS_MANAGE: false },
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Seed product
+  await assertSucceeds(ownerDb.collection("products").doc("prod_rbac_1").set(makeProduct()));
+
+  // Employee with INVENTORY_MANAGE (no PRICING_EDIT) can update stock but CANNOT change price
+  await assertSucceeds(empDb.collection("products").doc("prod_rbac_1").update({ stock: 9, updatedAt: pastTime(500) }));
+  await assertFails(empDb.collection("products").doc("prod_rbac_1").update({ price: 999, updatedAt: pastTime(500) }));
+
+  // Employee CANNOT read owner-only wholesale cost collections
+  await assertFails(empDb.collection("product_financials").doc("prod_rbac_1").get());
+  await assertFails(empDb.collection("inventory_cost_lots").get());
+  await assertSucceeds(ownerDb.collection("product_financials").doc("prod_rbac_1").get());
+  await assertSucceeds(ownerDb.collection("inventory_cost_lots").get());
+
+  // Client cannot write directly to immutable server-owned ledgers / invoices / tax_profile
+  await assertFails(ownerDb.collection("inventory_movements").doc("m1").set({ delta: 1 }));
+  await assertFails(ownerDb.collection("invoices").doc("i1").set({ total: 100 }));
+  await assertFails(ownerDb.collection("store_settings").doc("tax_profile").set({ gstin: "24ABCDE1234F1Z5" }));
+
+  // Deactivating employee in /admins immediately blocks even while JWT still has staffActive: true
+  await assertSucceeds(ownerDb.collection("admins").doc("emp_perm_1").update({ active: false, updatedAt: pastTime(200) }));
+  await assertFails(empDb.collection("products").doc("prod_rbac_1").update({ stock: 8, updatedAt: pastTime(100) }));
+});
+
+// 27. Negative Privilege-Escalation Suite (self-elevation, mustChangePassword, customer isolation)
+test("27. Privilege escalation denied: employee cannot self-elevate, mustChangePassword blocked, customer isolated", async () => {
+  const ownerDb = testEnv.authenticatedContext(ADMIN_UID, {
+    email: ADMIN_EMAIL,
+    email_verified: true,
+    role: "OWNER",
+    staffActive: true,
+  }).firestore();
+  const empDb = testEnv.authenticatedContext("emp_esc_1", {
+    email: "esc@mbinfoware.in",
+    email_verified: true,
+    role: "EMPLOYEE",
+    staffActive: true,
+  }).firestore();
+  const mustChangeDb = testEnv.authenticatedContext("emp_mcp_1", {
+    email: "mcp@mbinfoware.in",
+    email_verified: true,
+    role: "EMPLOYEE",
+    staffActive: true,
+    mustChangePassword: true,
+  }).firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, {
+    email: "alice@example.com",
+    email_verified: true,
+  }).firestore();
+  const now = pastTime(3000);
+
+  await assertSucceeds(
+    ownerDb.collection("admins").doc("emp_esc_1").set({
+      email: "esc@mbinfoware.in",
+      displayName: "Esc Staff",
+      role: "EMPLOYEE",
+      active: true,
+      mustChangePassword: false,
+      permissions: { ORDERS_VIEW: true },
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(ownerDb.collection("products").doc("prod_esc_1").set(makeProduct()));
+
+  // Employee cannot modify own permissions or promote self to OWNER or create another admin
+  await assertFails(
+    empDb.collection("admins").doc("emp_esc_1").update({
+      role: "OWNER",
+      permissions: { PRICING_EDIT: true },
+      updatedAt: pastTime(500),
+    })
+  );
+  await assertFails(
+    empDb.collection("admins").doc("fake_owner").set({
+      email: "fake@mbinfoware.in",
+      displayName: "Fake Owner",
+      role: "OWNER",
+      active: true,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Employee with mustChangePassword: true is blocked from mutating products
+  await assertFails(mustChangeDb.collection("products").doc("prod_esc_1").update({ stock: 1, updatedAt: pastTime(200) }));
+
+  // Customer cannot read internal admin/cost/shipping/tax collections
+  await assertFails(aliceDb.collection("shipments").get());
+  await assertFails(aliceDb.collection("inventory_movements").get());
+  await assertFails(aliceDb.collection("store_settings").doc("tax_profile").get());
+  await assertFails(aliceDb.collection("store_settings").doc("courier_providers").get());
+  await assertFails(aliceDb.collection("product_financials").doc("prod_esc_1").get());
+});
+
+
+
 
 
 

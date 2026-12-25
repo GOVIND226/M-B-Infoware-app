@@ -7,7 +7,7 @@ service firebase.storage {
       return request.auth != null;
     }
 
-    function isStaffOrOwner() {
+    function isOwnerStorage() {
       return isSignedIn() && (
         (
           request.auth.token.email_verified == true &&
@@ -18,8 +18,17 @@ service firebase.storage {
         ) ||
         (
           request.auth.token.staffActive == true &&
-          (request.auth.token.role == 'OWNER' || request.auth.token.role == 'EMPLOYEE')
+          request.auth.token.role == 'OWNER'
         )
+      );
+    }
+
+    function isStaffOrOwner() {
+      return isOwnerStorage() || (
+        isSignedIn() &&
+        request.auth.token.staffActive == true &&
+        request.auth.token.role == 'EMPLOYEE' &&
+        request.auth.token.get('mustChangePassword', false) != true
       );
     }
 
@@ -34,14 +43,20 @@ service firebase.storage {
       allow delete: if isStaffOrOwner();
     }
 
-    // Storefront promotional banner uploads from Owner Admin App
+    // Storefront promotional banner uploads from Owner Admin App / Portal
     match /banners/{fileName} {
       allow read: if true;
-      allow create, update: if isStaffOrOwner() &&
+      allow create, update: if isOwnerStorage() &&
                                fileName.size() <= 140 &&
                                request.resource.size < 5 * 1024 * 1024 &&
                                request.resource.contentType.matches('image/.*');
-      allow delete: if isStaffOrOwner();
+      allow delete: if isOwnerStorage();
+    }
+
+    // SEC-19: Private 4x6 shipping label PDFs generated strictly by Cloud Functions
+    match /private_shipment_labels/{shipmentId}/{fileName} {
+      allow read: if isStaffOrOwner();
+      allow write: if false;
     }
 
     match /{allPaths=**} {

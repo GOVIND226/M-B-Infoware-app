@@ -28,13 +28,38 @@ import {
   sendIdempotentEmail,
   shouldTriggerLowStockAlert,
 } from "./mailer";
+import {
+  BOOTSTRAP_OWNER_EMAIL,
+  CANONICAL_ADMIN_PERMISSIONS,
+  sanitizePermissionsMap,
+  StaffRole,
+  verifyLiveStaffAccess,
+  writeAuditLog,
+} from "./adminAuthAndAudit";
+
+export {
+  transitionOrderState,
+  verifyCodPaymentCollection,
+  adjustProductStock,
+  upsertProductMetadata,
+  updateProductPricing,
+  respondToQuote,
+  updateContactInquiryStatus,
+  updateServiceAreaConfig,
+  upsertCourierProviders,
+  createManualShipment,
+  updateManualShipmentDetails,
+  generateAndStoreShipmentLabel,
+  updateManualShipmentStatus,
+  upsertTaxProfile,
+  issueGstInvoice,
+} from "./adminOperations";
 
 initializeApp();
 
 const DATABASE_ID = process.env.FIRESTORE_DATABASE_ID || "(default)";
 const REGION = "asia-south1";
 const ENFORCE_APP_CHECK = process.env.ENFORCE_APP_CHECK === "true";
-const BOOTSTRAP_OWNER_EMAIL = "patadiagovind07@gmail.com";
 const FREE_SHIPPING_THRESHOLD = 5000;
 const FLAT_SHIPPING_FEE = 149;
 const MAX_ORDERS_PER_HOUR = 5;
@@ -42,8 +67,6 @@ const GSTIN_REGEX = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const INDIAN_PINCODE_REGEX = /^[1-9][0-9]{5}$/;
 const DEFAULT_ALLOWED_PINCODES = ["363001", "363002", "363020", "363030", "363035"];
-
-type StaffRole = "OWNER" | "EMPLOYEE";
 
 function db() {
   return DATABASE_ID === "(default)" ? getFirestore() : getFirestore(DATABASE_ID);
@@ -56,35 +79,17 @@ interface OrderCartInput {
 
 // --- RBAC & AUDIT LOGGING HELPERS ---
 
-function resolveCallerStaffRole(request: CallableRequest<unknown>): StaffRole | null {
-  if (!request.auth) return null;
-  const token = request.auth.token;
-  const isBootstrapOwner =
-    token.email_verified === true &&
-    (token.admin === true ||
-      (typeof token.email === "string" && token.email.toLowerCase() === BOOTSTRAP_OWNER_EMAIL));
-  if (isBootstrapOwner) return "OWNER";
-
-  if (token.staffActive === true && (token.role === "OWNER" || token.role === "EMPLOYEE")) {
-    return token.role;
-  }
-  return null;
+async function requireOwnerAuth(request: CallableRequest<unknown>): Promise<{ uid: string; role: "OWNER" }> {
+  const staff = await verifyLiveStaffAccess(db(), request, { ownerOnly: true });
+  return { uid: staff.uid, role: "OWNER" };
 }
 
-function requireOwnerAuth(request: CallableRequest<unknown>): { uid: string; role: "OWNER" } {
-  const role = resolveCallerStaffRole(request);
-  if (!request.auth?.uid || role !== "OWNER") {
-    throw new HttpsError("permission-denied", "Only the M B Infoware Owner can perform this operation.");
-  }
-  return { uid: request.auth.uid, role: "OWNER" };
-}
-
-function requireStaffOrOwnerAuth(request: CallableRequest<unknown>): { uid: string; role: StaffRole } {
-  const role = resolveCallerStaffRole(request);
-  if (!request.auth?.uid || !role) {
-    throw new HttpsError("permission-denied", "Authorized M B Infoware staff credentials are required.");
-  }
-  return { uid: request.auth.uid, role };
+async function requireStaffOrOwnerAuth(
+  request: CallableRequest<unknown>,
+  allowMustChangePassword = false
+): Promise<{ uid: string; role: StaffRole; permissions: Record<string, boolean> }> {
+  const staff = await verifyLiveStaffAccess(db(), request, { allowMustChangePassword });
+  return { uid: staff.uid, role: staff.role, permissions: staff.permissions };
 }
 
 async function logAdminAudit(params: {
@@ -95,18 +100,7 @@ async function logAdminAudit(params: {
   resourceId: string;
   metadata?: string;
 }): Promise<void> {
-  const payload: Record<string, unknown> = {
-    actorId: params.actorId,
-    actorRole: params.actorRole,
-    action: params.action.slice(0, 80),
-    resourceType: params.resourceType.slice(0, 60),
-    resourceId: params.resourceId.slice(0, 128),
-    createdAt: FieldValue.serverTimestamp(),
-  };
-  if (params.metadata) {
-    payload.metadata = params.metadata.slice(0, 1000);
-  }
-  await db().collection("admin_audit_logs").add(payload);
+  await writeAuditLog(db(), params);
 }
 
 function generateTemporaryPassword(): string {
@@ -422,7 +416,10 @@ export const placeOrder = onCall(
         userId: uid,
         orderNumber,
         status: "Placed",
+        fulfillmentStage: "PLACED",
         paymentMethod: "Cash on Delivery",
+        paymentStatus: "COD_PENDING",
+        revision: 1,
         subtotal,
         gst,
         shipping,
@@ -1023,7 +1020,7 @@ export const onContactCreatedNotify = onDocumentCreated(
 // --- 5. ADMIN PANEL RBAC, EMPLOYEE LIFECYCLE & DASHBOARD ANALYTICS ---
 
 export const syncBootstrapOwnerClaims = onCall(
-  { region: REGION },
+  { region: REGION, enforceAppCheck: ENFORCE_APP_CHECK },
   async (request) => {
     const uid = request.auth?.uid;
     const email = request.auth?.token.email?.toLowerCase();
@@ -1067,31 +1064,17 @@ export const syncBootstrapOwnerClaims = onCall(
   }
 );
 
-const VALID_ADMIN_PERMISSIONS = [
-  "ORDERS_VIEW",
-  "ORDERS_MANAGE",
-  "SHIPPING_MANAGE",
-  "INVENTORY_VIEW",
-  "INVENTORY_MANAGE",
-  "PRICING_EDIT",
-  "QUOTES_MANAGE",
-  "ENQUIRIES_MANAGE",
-  "FINANCE_VIEW",
-] as const;
+const VALID_ADMIN_PERMISSIONS = CANONICAL_ADMIN_PERMISSIONS;
+void VALID_ADMIN_PERMISSIONS;
 
 function sanitizeEmployeePermissions(raw: unknown): Record<string, boolean> {
-  const src = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
-  const clean: Record<string, boolean> = {};
-  for (const key of VALID_ADMIN_PERMISSIONS) {
-    clean[key] = src[key] === true;
-  }
-  return clean;
+  return sanitizePermissionsMap(raw);
 }
 
 export const createEmployeeAccount = onCall(
-  { region: REGION },
+  { region: REGION, enforceAppCheck: ENFORCE_APP_CHECK },
   async (request) => {
-    const owner = requireOwnerAuth(request);
+    const owner = await requireOwnerAuth(request);
     const data = (request.data || {}) as Record<string, unknown>;
     const displayName = String(data.displayName || "").trim().slice(0, 80);
     const email = String(data.email || "").trim().toLowerCase();
@@ -1153,9 +1136,9 @@ export const createEmployeeAccount = onCall(
 );
 
 export const setEmployeeAccountStatus = onCall(
-  { region: REGION },
+  { region: REGION, enforceAppCheck: ENFORCE_APP_CHECK },
   async (request) => {
-    const owner = requireOwnerAuth(request);
+    const owner = await requireOwnerAuth(request);
     const data = (request.data || {}) as Record<string, unknown>;
     const employeeUid = String(data.employeeUid || "").trim();
     const active = Boolean(data.active);
@@ -1204,9 +1187,9 @@ export const setEmployeeAccountStatus = onCall(
 );
 
 export const updateEmployeePermissions = onCall(
-  { region: REGION },
+  { region: REGION, enforceAppCheck: ENFORCE_APP_CHECK },
   async (request) => {
-    const owner = requireOwnerAuth(request);
+    const owner = await requireOwnerAuth(request);
     const data = (request.data || {}) as Record<string, unknown>;
     const employeeUid = String(data.employeeUid || "").trim();
 
@@ -1239,9 +1222,9 @@ export const updateEmployeePermissions = onCall(
 );
 
 export const resetEmployeeTemporaryPassword = onCall(
-  { region: REGION },
+  { region: REGION, enforceAppCheck: ENFORCE_APP_CHECK },
   async (request) => {
-    const owner = requireOwnerAuth(request);
+    const owner = await requireOwnerAuth(request);
     const data = (request.data || {}) as Record<string, unknown>;
     const employeeUid = String(data.employeeUid || "").trim();
 
@@ -1289,9 +1272,9 @@ export const resetEmployeeTemporaryPassword = onCall(
 );
 
 export const deleteEmployeeAccount = onCall(
-  { region: REGION },
+  { region: REGION, enforceAppCheck: ENFORCE_APP_CHECK },
   async (request) => {
-    const owner = requireOwnerAuth(request);
+    const owner = await requireOwnerAuth(request);
     const data = (request.data || {}) as Record<string, unknown>;
     const employeeUid = String(data.employeeUid || "").trim();
 
@@ -1336,9 +1319,9 @@ export const deleteEmployeeAccount = onCall(
 );
 
 export const completeStaffPasswordChange = onCall(
-  { region: REGION },
+  { region: REGION, enforceAppCheck: ENFORCE_APP_CHECK },
   async (request) => {
-    const staff = requireStaffOrOwnerAuth(request);
+    const staff = await requireStaffOrOwnerAuth(request, true);
 
     await getAuth().setCustomUserClaims(staff.uid, {
       ...(staff.role === "OWNER" ? { admin: true } : {}),
@@ -1371,9 +1354,10 @@ export const completeStaffPasswordChange = onCall(
 );
 
 export const getAdminDashboardStats = onCall(
-  { region: REGION },
+  { region: REGION, enforceAppCheck: ENFORCE_APP_CHECK },
   async (request) => {
-    requireStaffOrOwnerAuth(request);
+    const staff = await requireStaffOrOwnerAuth(request);
+    const canViewFinance = staff.role === "OWNER" || staff.permissions.FINANCE_VIEW === true;
     const store = db();
 
     const [ordersSnap, productsSnap, quotesSnap, contactsSnap] = await Promise.all([
@@ -1472,10 +1456,12 @@ export const getAdminDashboardStats = onCall(
       return st !== "Accepted" && st !== "Closed";
     }).length;
 
-    const revenueData = dayKeys.map((dateKey) => ({
-      date: dateKey,
-      revenue: revenueByDay.get(dateKey) || 0,
-    }));
+    const revenueData = canViewFinance
+      ? dayKeys.map((dateKey) => ({
+          date: dateKey,
+          revenue: revenueByDay.get(dateKey) || 0,
+        }))
+      : [];
 
     return {
       totalOrders,
@@ -1483,7 +1469,7 @@ export const getAdminDashboardStats = onCall(
       lowStockCount,
       outOfStockCount,
       lowStockItems,
-      totalRevenue,
+      totalRevenue: canViewFinance ? totalRevenue : null,
       totalQuotes,
       pendingQuotes,
       newContacts: contactsSnap.size,

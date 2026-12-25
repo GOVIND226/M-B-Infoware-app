@@ -58,7 +58,8 @@ service cloud.firestore {
              'role' in request.auth.token &&
              request.auth.token.role == 'EMPLOYEE' &&
              'staffActive' in request.auth.token &&
-             request.auth.token.staffActive == true;
+             request.auth.token.staffActive == true &&
+             request.auth.token.get('mustChangePassword', false) != true;
     }
 
     // Zero-read Owner token check for list queries
@@ -98,14 +99,35 @@ service cloud.firestore {
     }
 
     // Operational admin check for single-document operations (token claims or trusted /admins registry).
+    // Rejects deactivated employees or employees with mustChangePassword == true when registered in /admins.
     function isAdmin() {
-      return isStaffOrOwner() ||
+      return isStoreOwnerToken() ||
+             (
+               hasActiveEmployeeClaim() &&
+               (
+                 !exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+                 (
+                   get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.get('active', true) == true &&
+                   get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.get('mustChangePassword', false) != true
+                 )
+               )
+             ) ||
              (isSignedIn() &&
               'email_verified' in request.auth.token &&
               request.auth.token.email_verified == true &&
               exists(/databases/$(database)/documents/admins/$(request.auth.uid)) &&
-              (!('active' in get(/databases/$(database)/documents/admins/$(request.auth.uid)).data) ||
-               get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.active == true));
+              get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.get('active', true) == true &&
+              get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.get('mustChangePassword', false) != true);
+    }
+
+    // Granular permission guard for direct client mutations when an employee record exists in /admins.
+    function hasStaffPermIfRegistered(permKey) {
+      return isStoreOwner() ||
+             (isAdmin() && (
+               !exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+               !('permissions' in get(/databases/$(database)/documents/admins/$(request.auth.uid)).data) ||
+               get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.permissions.get(permKey, false) == true
+             ));
     }
 
     // --- ENTITY VALIDATION BLUEPRINTS (ANTI-UPDATE-GAP) ---
@@ -150,6 +172,10 @@ service cloud.firestore {
              (!('inTheBox' in data) || (data.inTheBox is list && data.inTheBox.size() <= 12 && (data.inTheBox.size() == 0 || data.inTheBox[0] is string))) &&
              (!('warrantySummary' in data) || (data.warrantySummary is string && data.warrantySummary.size() <= 300)) &&
              (!('searchTokens' in data) || (data.searchTokens is list && data.searchTokens.size() <= 30 && (data.searchTokens.size() == 0 || data.searchTokens[0] is string))) &&
+             (!('gstRateBp' in data) || (data.gstRateBp is int && data.gstRateBp in [0, 500, 1200, 1800, 2800])) &&
+             (!('revision' in data) || (data.revision is int && data.revision >= 0)) &&
+             (!('reservedStock' in data) || (data.reservedStock is int && data.reservedStock >= 0 && data.reservedStock <= data.stock)) &&
+             (!('lowStockThreshold' in data) || (data.lowStockThreshold is int && data.lowStockThreshold >= 0 && data.lowStockThreshold <= 10000)) &&
              (!('deletedAt' in data) || data.deletedAt == null || isValidTimestamp(data.deletedAt)) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
@@ -161,6 +187,9 @@ service cloud.firestore {
              (!('role' in data) || data.role in ['OWNER', 'EMPLOYEE']) &&
              (!('active' in data) || data.active is bool) &&
              (!('mustChangePassword' in data) || data.mustChangePassword is bool) &&
+             (!('permissions' in data) || (data.permissions is map && data.permissions.size() <= 30)) &&
+             (!('revision' in data) || (data.revision is int && data.revision >= 0)) &&
+             (!('authSyncState' in data) || (data.authSyncState is string && data.authSyncState.size() <= 40)) &&
              (!('updatedAt' in data) || isValidTimestamp(data.updatedAt)) &&
              isValidTimestamp(data.createdAt);
     }
@@ -588,24 +617,29 @@ service cloud.firestore {
                          'name', 'nameLower', 'brand', 'sku', 'category', 'price', 'mrp', 'stock',
                          'shortSpec', 'dispatchLabel', 'description', 'longDescription',
                          'imageKey', 'imageUrl', 'imageUrls', 'galleryImageKeys',
-                         'hsnCode', 'featured', 'active', 'rating', 'reviewCount',
+                         'hsnCode', 'gstRateBp', 'revision', 'reservedStock', 'lowStockThreshold',
+                         'featured', 'active', 'rating', 'reviewCount',
                          'specs', 'technicalSpecs', 'inTheBox', 'warrantySummary',
                          'searchTokens', 'deletedAt', 'createdAt', 'updatedAt'
                        ]) &&
                        isValidProduct(incoming()) &&
-                       isAdmin();
+                       hasStaffPermIfRegistered('INVENTORY_MANAGE') &&
+                       hasStaffPermIfRegistered('PRICING_EDIT');
 
       allow update: if isSignedIn() &&
                        resource != null &&
                        isValidId(productId) &&
                        isValidProduct(incoming()) &&
                        incoming().createdAt == existing().createdAt &&
-                       isAdmin() &&
+                       hasStaffPermIfRegistered('INVENTORY_MANAGE') &&
+                       (!incoming().diff(existing()).affectedKeys().hasAny(['price', 'mrp']) ||
+                        hasStaffPermIfRegistered('PRICING_EDIT')) &&
                        incoming().diff(existing()).affectedKeys().hasOnly([
                          'name', 'nameLower', 'brand', 'sku', 'category', 'price', 'mrp', 'stock',
                          'shortSpec', 'dispatchLabel', 'description', 'longDescription',
                          'imageKey', 'imageUrl', 'imageUrls', 'galleryImageKeys',
-                         'hsnCode', 'featured', 'active', 'rating', 'reviewCount',
+                         'hsnCode', 'gstRateBp', 'revision', 'reservedStock', 'lowStockThreshold',
+                         'featured', 'active', 'rating', 'reviewCount',
                          'specs', 'technicalSpecs', 'inTheBox', 'warrantySummary',
                          'searchTokens', 'deletedAt', 'updatedAt'
                        ]);
@@ -648,7 +682,7 @@ service cloud.firestore {
       allow create: if isSignedIn() &&
                        isValidId(adminUid) &&
                        incoming().keys().hasAll(['email', 'displayName', 'createdAt']) &&
-                       incoming().keys().hasOnly(['email', 'displayName', 'role', 'active', 'mustChangePassword', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['email', 'displayName', 'role', 'active', 'mustChangePassword', 'permissions', 'revision', 'authSyncState', 'createdAt', 'updatedAt']) &&
                        isValidAdminMember(incoming()) &&
                        isStoreOwner();
 
@@ -656,7 +690,7 @@ service cloud.firestore {
                        resource != null &&
                        isValidId(adminUid) &&
                        incoming().keys().hasAll(['email', 'displayName', 'createdAt']) &&
-                       incoming().keys().hasOnly(['email', 'displayName', 'role', 'active', 'mustChangePassword', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['email', 'displayName', 'role', 'active', 'mustChangePassword', 'permissions', 'revision', 'authSyncState', 'createdAt', 'updatedAt']) &&
                        incoming().createdAt == existing().createdAt &&
                        isValidAdminMember(incoming()) &&
                        isStoreOwner();
@@ -879,7 +913,7 @@ service cloud.firestore {
                        incoming().createdAt == existing().createdAt &&
                        (
                          // Tier 1: Staff/Owner can manage order fulfillment status
-                         (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
+                         (hasStaffPermIfRegistered('ORDERS_MANAGE') && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
                          // Tier 2: Customer owner can cancel only while order is still in non-terminal 'Placed' state
                          (
                            existing().userId == request.auth.uid &&
@@ -941,7 +975,7 @@ service cloud.firestore {
                        (
                          // Tier 1: Staff/Owner can send bulk quote price, notes, validity, and status
                          (
-                           isAdmin() &&
+                           hasStaffPermIfRegistered('QUOTES_MANAGE') &&
                            incoming().diff(existing()).affectedKeys().hasOnly([
                              'status', 'quotedUnitPrice', 'adminNote', 'validUntil', 'updatedAt'
                            ])
@@ -977,7 +1011,7 @@ service cloud.firestore {
                        isValidContactInquiry(incoming()) &&
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt &&
-                       isAdmin() &&
+                       hasStaffPermIfRegistered('ENQUIRIES_MANAGE') &&
                        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
 
       allow delete: if isSignedIn() && isValidId(contactId) && isStoreOwner();
@@ -1229,7 +1263,7 @@ service cloud.firestore {
 
       allow create, update: if isSignedIn() &&
                                isValidId(shipmentId) &&
-                               isAdmin() &&
+                               (hasStaffPermIfRegistered('SHIPPING_MANAGE') || hasStaffPermIfRegistered('ORDERS_MANAGE')) &&
                                incoming().keys().hasAll(['orderId', 'orderNumber', 'courierName', 'awbNumber', 'updatedAt']) &&
                                incoming().keys().hasOnly([
                                  'orderId', 'orderNumber', 'courierProviderId', 'courierName', 'awbNumber',
@@ -1248,6 +1282,13 @@ service cloud.firestore {
                                isValidTimestamp(incoming().updatedAt);
 
       allow delete: if isStoreOwner();
+
+      // 13a. Immutable Shipment Tracking Events (written via Cloud Functions Admin SDK)
+      match /events/{eventId} {
+        allow get: if isAdmin();
+        allow list: if isStaffOrOwner();
+        allow create, update, delete: if false;
+      }
     }
 
     // 14. Courier Provider Presets for 4x6 Shipping Labels (Admin-Readable; Owner-Only Writes)
@@ -1256,6 +1297,40 @@ service cloud.firestore {
       allow list: if false;
       allow create, update: if isStoreOwner();
       allow delete: if false;
+    }
+
+    // 15. Statutory GST Tax Profile (Admin-Readable; Server/Owner Callable Writes Only)
+    match /store_settings/tax_profile {
+      allow get: if isAdmin();
+      allow list: if false;
+      allow create, update, delete: if false;
+    }
+
+    // 16. Immutable Inventory Movement Ledger (written strictly via Cloud Functions Admin SDK)
+    match /inventory_movements/{movementId} {
+      allow get: if isAdmin();
+      allow list: if isStaffOrOwner();
+      allow create, update, delete: if false;
+    }
+
+    // 17. Frozen Statutory GST Invoices (written strictly via Cloud Functions Admin SDK)
+    match /invoices/{invoiceId} {
+      allow get: if isSignedIn() && isValidId(invoiceId) && (resource.data.get('userId', '') == request.auth.uid || isAdmin());
+      allow list: if isStaffOrOwner();
+      allow create, update, delete: if false;
+    }
+
+    // 18. Owner-Only Wholesale Cost & Margin Collections (Strictly isolated from Employees)
+    match /product_financials/{productId} {
+      allow get: if isStoreOwner();
+      allow list: if isStoreOwnerToken();
+      allow create, update, delete: if false;
+    }
+
+    match /inventory_cost_lots/{lotId} {
+      allow get: if isStoreOwner();
+      allow list: if isStoreOwnerToken();
+      allow create, update, delete: if false;
     }
   }
 }
