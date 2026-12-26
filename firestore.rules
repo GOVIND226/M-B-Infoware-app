@@ -1320,6 +1320,13 @@ service cloud.firestore {
       allow create, update, delete: if false;
     }
 
+    // 15a. Operational Store Thresholds, Notification & Invoice Preferences (Admin-Readable; Server Callable Writes Only)
+    match /store_settings/operations {
+      allow get: if isAdmin();
+      allow list: if false;
+      allow create, update, delete: if false;
+    }
+
     // 16. Immutable Inventory Movement Ledger (written strictly via Cloud Functions Admin SDK)
     match /inventory_movements/{movementId} {
       allow get: if isAdmin();

@@ -2049,6 +2049,38 @@ test("31. Phase 14 Analytics Rollups: owner-only readable; employees & /analytic
   await assertFails(ownerDb.collection("analytics_monthly").doc("2026-12").set({ grossSalesInr: 100 }));
 });
 
+// 32. Phase 17/18 Operations Settings & Audit Logs: Server-Only Writes & Owner-Only Audit Read
+test("32. Phase 17/18 /store_settings/operations & /admin_audit_logs: admin get, zero client writes on operations, owner-only audit list", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, {
+    email: "alice@example.com",
+    email_verified: true,
+  }).firestore();
+  const ownerDb = testEnv.authenticatedContext(ADMIN_UID, {
+    email: ADMIN_EMAIL,
+    email_verified: true,
+    role: "OWNER",
+    staffActive: true,
+  }).firestore();
+  const empDb = testEnv.authenticatedContext("emp_ops_1", {
+    email: "ops@mbinfoware.in",
+    email_verified: true,
+    role: "EMPLOYEE",
+    staffActive: true,
+  }).firestore();
+
+  await assertSucceeds(ownerDb.collection("store_settings").doc("operations").get());
+  await assertSucceeds(empDb.collection("store_settings").doc("operations").get());
+  await assertFails(unauthDb.collection("store_settings").doc("operations").get());
+  await assertFails(aliceDb.collection("store_settings").doc("operations").get());
+  await assertFails(ownerDb.collection("store_settings").doc("operations").set({ pincode: "363002" }));
+  await assertFails(empDb.collection("store_settings").doc("operations").set({ pincode: "363002" }));
+
+  await assertSucceeds(ownerDb.collection("admin_audit_logs").get());
+  await assertFails(empDb.collection("admin_audit_logs").get());
+  await assertFails(aliceDb.collection("admin_audit_logs").get());
+});
+
 
 
 

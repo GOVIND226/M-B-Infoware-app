@@ -980,7 +980,10 @@ export const updateServiceAreaConfig = onCall(
       allowedSet.size > 0 ? Array.from(allowedSet).slice(0, 500) : DEFAULT_ALLOWED_PINCODES;
 
     await store.runTransaction(async (tx) => {
-      tx.set(store.collection("store_settings").doc("service_areas"), {
+      const ref = store.collection("store_settings").doc("service_areas");
+      const prevSnap = await tx.get(ref);
+      const prevData = prevSnap.exists ? prevSnap.data() || {} : {};
+      tx.set(ref, {
         strictZoneLock,
         serviceSummaryBanner: summaryBanner.length >= 4 ? summaryBanner : "Delivering in active M B Infoware zones.",
         allowedPincodes,
@@ -993,6 +996,14 @@ export const updateServiceAreaConfig = onCall(
         action: "SERVICE_AREAS_UPDATED",
         resourceType: "store_settings",
         resourceId: "service_areas",
+        previousState: {
+          strictZoneLock: prevData.strictZoneLock ?? null,
+          allowedCount: Array.isArray(prevData.allowedPincodes) ? prevData.allowedPincodes.length : 0,
+        },
+        newState: {
+          strictZoneLock,
+          allowedCount: allowedPincodes.length,
+        },
       });
     });
 
@@ -1022,17 +1033,21 @@ export const upsertCourierProviders = onCall(
     });
 
     await store.runTransaction(async (tx) => {
-      tx.set(store.collection("store_settings").doc("courier_providers"), {
+      const ref = store.collection("store_settings").doc("courier_providers");
+      const prevSnap = await tx.get(ref);
+      const prevData = prevSnap.exists ? prevSnap.data() || {} : {};
+      const senderLabelProfile = {
+        senderName: String(data.senderName || "M B Infoware").trim().slice(0, 80),
+        returnAddress: String(
+          data.returnAddress || "Shop No. 55-58, Mega Mall, Milan Cinema Road, Surendranagar - 363002"
+        )
+          .trim()
+          .slice(0, 260),
+        returnPhone: String(data.returnPhone || "+91 9426218263").trim().slice(0, 25),
+      };
+      tx.set(ref, {
         providers,
-        senderLabelProfile: {
-          senderName: String(data.senderName || "M B Infoware").trim().slice(0, 80),
-          returnAddress: String(
-            data.returnAddress || "Shop No. 55-58, Mega Mall, Milan Cinema Road, Surendranagar - 363002"
-          )
-            .trim()
-            .slice(0, 260),
-          returnPhone: String(data.returnPhone || "+91 9426218263").trim().slice(0, 25),
-        },
+        senderLabelProfile,
         updatedAt: FieldValue.serverTimestamp(),
       });
       writeAuditLogInTx(tx, store, {
@@ -1041,6 +1056,13 @@ export const upsertCourierProviders = onCall(
         action: "COURIER_PROVIDERS_UPDATED",
         resourceType: "store_settings",
         resourceId: "courier_providers",
+        previousState: {
+          providerCount: Array.isArray(prevData.providers) ? prevData.providers.length : 0,
+        },
+        newState: {
+          providerCount: providers.length,
+          senderName: senderLabelProfile.senderName,
+        },
       });
     });
 
@@ -1450,7 +1472,10 @@ export const upsertTaxProfile = onCall(
     }
 
     await store.runTransaction(async (tx) => {
-      tx.set(store.collection("store_settings").doc("tax_profile"), {
+      const ref = store.collection("store_settings").doc("tax_profile");
+      const prevSnap = await tx.get(ref);
+      const prevData = prevSnap.exists ? prevSnap.data() || {} : {};
+      const nextPayload = {
         verificationStatus,
         gstin,
         legalTradeName: String(data.legalTradeName || "M B Infoware").trim().slice(0, 120),
@@ -1458,6 +1483,9 @@ export const upsertTaxProfile = onCall(
         registrationScheme: String(data.registrationScheme || "REGULAR").trim().slice(0, 30),
         shippingTaxPolicy: String(data.shippingTaxPolicy || "COMPOSITE_PRINCIPAL_RATE").trim().slice(0, 40),
         invoicePrefix: invoicePrefix || "MB",
+      };
+      tx.set(ref, {
+        ...nextPayload,
         updatedAt: FieldValue.serverTimestamp(),
       });
       writeAuditLogInTx(tx, store, {
@@ -1467,6 +1495,17 @@ export const upsertTaxProfile = onCall(
         resourceType: "store_settings",
         resourceId: "tax_profile",
         metadata: `Status: ${verificationStatus}`,
+        previousState: {
+          verificationStatus: prevData.verificationStatus ?? null,
+          gstin: prevData.gstin ?? "",
+          sellerStateCode: prevData.sellerStateCode ?? "",
+        },
+        newState: {
+          verificationStatus,
+          gstin,
+          sellerStateCode,
+          invoicePrefix: nextPayload.invoicePrefix,
+        },
       });
     });
 

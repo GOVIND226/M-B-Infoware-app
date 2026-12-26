@@ -65,6 +65,16 @@ export {
 } from "./purchasingOperations";
 
 export {
+  saveStorefrontDraft,
+  publishStorefrontConfig,
+  rollbackStorefrontConfig,
+  upsertStorefrontCampaign,
+  deleteStorefrontCampaign,
+  upsertStoreGeneralAndOperationsSettings,
+  recordAdminAuthEvent,
+} from "./storefrontAndSettingsOperations";
+
+export {
   upsertCustomerProfile,
   updateCustomerCreditPolicy,
   recordCustomerLedgerEntry,
