@@ -790,6 +790,15 @@ const VALID_QUOTE_STATUSES = new Set([
   "Quoted",
 ]);
 
+const VALID_QUOTE_STAGES: Record<string, string> = {
+  REQUESTED: "Pending follow-up",
+  UNDER_REVIEW: "Contacted",
+  QUOTED: "Quote Sent",
+  ACCEPTED: "Accepted",
+  REJECTED: "Closed",
+  EXPIRED: "Closed",
+};
+
 export const respondToQuote = onCall(
   { region: REGION, enforceAppCheck: ENFORCE_APP_CHECK },
   async (request) => {
@@ -799,7 +808,9 @@ export const respondToQuote = onCall(
     });
     const data = (request.data || {}) as Record<string, unknown>;
     const quoteId = String(data.quoteId || "").trim();
-    const status = String(data.status || "Quote Sent").trim();
+    const rawStage = String(data.workflowStage || "").trim().toUpperCase();
+    const stageStatus = VALID_QUOTE_STAGES[rawStage];
+    const status = String(data.status || stageStatus || "Quote Sent").trim();
     if (!quoteId || !VALID_QUOTE_STATUSES.has(status)) {
       throw new HttpsError("invalid-argument", "Valid quoteId and status are required.");
     }
@@ -808,6 +819,7 @@ export const respondToQuote = onCall(
       status,
       updatedAt: FieldValue.serverTimestamp(),
     };
+    if (stageStatus) updates.workflowStage = rawStage;
     if (data.quotedUnitPrice !== undefined && data.quotedUnitPrice !== null) {
       const price = Math.round(Number(data.quotedUnitPrice));
       if (price < 1 || price > 10_000_000) {
@@ -815,25 +827,53 @@ export const respondToQuote = onCall(
       }
       updates.quotedUnitPrice = price;
     }
+    if (data.quantity !== undefined && data.quantity !== null) {
+      const qty = Math.floor(Number(data.quantity));
+      if (qty >= 1 && qty <= 5000) updates.quantity = qty;
+    }
+    if (typeof data.requestedSpecs === "string") {
+      updates.requestedSpecs = data.requestedSpecs.trim().slice(0, 800);
+    }
     if (typeof data.adminNote === "string") {
       updates.adminNote = data.adminNote.trim().slice(0, 800);
     }
     if (typeof data.validUntil === "string") {
       updates.validUntil = data.validUntil.trim().slice(0, 40);
     }
+    if (typeof data.followUpAtIso === "string") {
+      updates.followUpAtIso = data.followUpAtIso.trim().slice(0, 40);
+    }
 
     await store.runTransaction(async (tx) => {
       const ref = store.collection("quotes").doc(quoteId);
       const snap = await tx.get(ref);
       if (!snap.exists) throw new HttpsError("not-found", "Quote not found.");
-      tx.update(ref, updates);
+      const existing = snap.data() || {};
+      const nextRev = Number(existing.revision || 0) + 1;
+      tx.update(ref, { ...updates, revision: nextRev });
+      tx.set(ref.collection("revisions").doc(`rev_${nextRev}`), {
+        revision: nextRev,
+        workflowStage: String(updates.workflowStage || existing.workflowStage || "REQUESTED"),
+        status,
+        quantity: Number(updates.quantity ?? existing.quantity ?? 1),
+        quotedUnitPrice:
+          updates.quotedUnitPrice !== undefined
+            ? updates.quotedUnitPrice
+            : (existing.quotedUnitPrice ?? null),
+        validUntil: String(updates.validUntil ?? existing.validUntil ?? ""),
+        followUpAtIso: String(updates.followUpAtIso ?? existing.followUpAtIso ?? ""),
+        adminNote: String(updates.adminNote ?? existing.adminNote ?? ""),
+        actorId: staff.uid,
+        actorRole: staff.role,
+        createdAt: FieldValue.serverTimestamp(),
+      });
       writeAuditLogInTx(tx, store, {
         actorId: staff.uid,
         actorRole: staff.role,
         action: "QUOTE_RESPONDED",
         resourceType: "quote",
         resourceId: quoteId,
-        metadata: `Status: ${status}`,
+        metadata: `Status: ${status}${stageStatus ? ` (${rawStage})` : ""}`,
       });
     });
 
@@ -855,11 +895,38 @@ export const updateContactInquiryStatus = onCall(
       throw new HttpsError("invalid-argument", "Valid contactId and status are required.");
     }
 
+    const updates: Record<string, unknown> = {
+      status,
+      updatedAt: FieldValue.serverTimestamp(),
+    };
+    if (typeof data.category === "string" && data.category.trim()) {
+      updates.category = data.category.trim().slice(0, 40);
+    }
+    if (typeof data.assignedToUid === "string") {
+      updates.assignedToUid = data.assignedToUid.trim().slice(0, 128);
+    }
+    if (typeof data.assignedToName === "string") {
+      updates.assignedToName = data.assignedToName.trim().slice(0, 80);
+    }
+    if (typeof data.internalNote === "string" && data.internalNote.trim()) {
+      updates.lastInternalNote = data.internalNote.trim().slice(0, 800);
+    }
+
     await store.runTransaction(async (tx) => {
       const ref = store.collection("contacts").doc(contactId);
       const snap = await tx.get(ref);
       if (!snap.exists) throw new HttpsError("not-found", "Contact inquiry not found.");
-      tx.update(ref, { status, updatedAt: FieldValue.serverTimestamp() });
+      tx.update(ref, updates);
+      tx.set(ref.collection("history").doc(), {
+        status,
+        category: String(updates.category || snap.data()?.category || "GENERAL"),
+        assignedToUid: String(updates.assignedToUid ?? snap.data()?.assignedToUid ?? ""),
+        assignedToName: String(updates.assignedToName ?? snap.data()?.assignedToName ?? ""),
+        note: typeof data.internalNote === "string" ? data.internalNote.trim().slice(0, 800) : "",
+        actorId: staff.uid,
+        actorRole: staff.role,
+        createdAt: FieldValue.serverTimestamp(),
+      });
       writeAuditLogInTx(tx, store, {
         actorId: staff.uid,
         actorRole: staff.role,

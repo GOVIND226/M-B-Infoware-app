@@ -990,6 +990,13 @@ service cloud.firestore {
                        );
 
       allow delete: if isSignedIn() && isValidId(quoteId) && isStoreOwner();
+
+      // 5a. Immutable Quote Revisions (written via Cloud Functions Admin SDK)
+      match /revisions/{revId} {
+        allow get: if isAdmin();
+        allow list: if isStaffOrOwner();
+        allow create, update, delete: if false;
+      }
     }
 
     // 7. Store Contact Inquiries (Operational: Owner & Employees)
@@ -1015,6 +1022,13 @@ service cloud.firestore {
                        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
 
       allow delete: if isSignedIn() && isValidId(contactId) && isStoreOwner();
+
+      // 7a. Immutable Contact Enquiry Resolution History (written via Cloud Functions Admin SDK)
+      match /history/{entryId} {
+        allow get: if isAdmin();
+        allow list: if isStaffOrOwner();
+        allow create, update, delete: if false;
+      }
     }
 
     // 8. Remote Configuration & Server-Driven UI (Strictly Owner-Only Writes; Guest-Readable Published)
@@ -1385,6 +1399,58 @@ service cloud.firestore {
       allow get: if isStoreOwner();
       allow list: if isStoreOwnerToken();
       allow create, update, delete: if false;
+    }
+
+    // 21. Phase 10 Operational Customer Profiles & B2B Directory (NO credit ledger balances)
+    match /customers/{customerId} {
+      allow get, list: if hasStaffPermIfRegistered('CUSTOMERS_VIEW') ||
+                          hasStaffPermIfRegistered('CUSTOMERS_MANAGE') ||
+                          hasStaffPermIfRegistered('ORDERS_MANAGE') ||
+                          hasStaffPermIfRegistered('QUOTES_MANAGE');
+      allow create, update, delete: if false;
+    }
+
+    // 22. Phase 10 Owner-Only Customer Credit Policy & Immutable Receivable Ledger
+    match /customer_financials/{customerId} {
+      allow get: if isStoreOwner();
+      allow list: if isStoreOwnerToken();
+      allow create, update, delete: if false;
+    }
+
+    match /customer_ledger_entries/{entryId} {
+      allow get: if isStoreOwner();
+      allow list: if isStoreOwnerToken();
+      allow create, update, delete: if false;
+    }
+
+    // 23. Phase 13 Statutory GST Credit Notes & Debit Notes (Owner-Readable; Server-Only Writes)
+    match /gst_notes/{noteId} {
+      allow get: if isStoreOwner();
+      allow list: if isStoreOwnerToken();
+      allow create, update, delete: if false;
+    }
+
+    // 24. Phase 14 Server-Side Business Analytics Rollups (Owner-Readable; Zero Client Writes)
+    match /analytics_daily/{dateId} {
+      allow get: if isStoreOwner();
+      allow list: if isStoreOwnerToken();
+      allow create, update, delete: if false;
+    }
+
+    match /analytics_monthly/{monthId} {
+      allow get: if isStoreOwner();
+      allow list: if isStoreOwnerToken();
+      allow create, update, delete: if false;
+    }
+
+    match /analytics_reconciliation/{runId} {
+      allow get: if isStoreOwner();
+      allow list: if isStoreOwnerToken();
+      allow create, update, delete: if false;
+    }
+
+    match /analytics_events/{eventId} {
+      allow read, write: if false;
     }
   }
 }

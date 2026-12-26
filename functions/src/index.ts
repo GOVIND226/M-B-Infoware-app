@@ -64,6 +64,24 @@ export {
   recordSupplierPayment,
 } from "./purchasingOperations";
 
+export {
+  upsertCustomerProfile,
+  updateCustomerCreditPolicy,
+  recordCustomerLedgerEntry,
+  createStaffQuote,
+} from "./customerAndQuoteOperations";
+
+export {
+  issueGstCreditOrDebitNote,
+  updateInvoiceComplianceRefs,
+} from "./gstAndFinanceOperations";
+
+export {
+  onOrderWrittenAnalyticsRollup,
+  runAnalyticsReconciliation,
+  scheduledAnalyticsIntegrityCheck,
+} from "./analyticsEngine";
+
 initializeApp();
 
 const DATABASE_ID = process.env.FIRESTORE_DATABASE_ID || "(default)";
@@ -1211,8 +1229,17 @@ export const updateEmployeePermissions = onCall(
     if (!adminSnap.exists) {
       throw new HttpsError("not-found", "Employee record not found.");
     }
+    if (adminSnap.data()?.role === "OWNER") {
+      throw new HttpsError(
+        "failed-precondition",
+        "Owner accounts hold full authority and cannot be permission-restricted."
+      );
+    }
 
     const permissions = sanitizeEmployeePermissions(data.permissions);
+    const enabledList = Object.entries(permissions)
+      .filter(([, v]) => v === true)
+      .map(([k]) => k);
     await adminRef.update({
       permissions,
       updatedAt: FieldValue.serverTimestamp(),
@@ -1224,6 +1251,7 @@ export const updateEmployeePermissions = onCall(
       action: "EMPLOYEE_PERMISSIONS_UPDATED",
       resourceType: "employee",
       resourceId: employeeUid,
+      metadata: `Enabled: ${enabledList.length > 0 ? enabledList.join(", ") : "none"}`.slice(0, 900),
     });
 
     return { ok: true };

@@ -1935,6 +1935,92 @@ test("28. Phase 9 Purchasing RBAC: staff reads operational PO/GRN/suppliers only
   await assertFails(ownerDb.collection("purchase_invoice_keys").doc("k1").get());
 });
 
+// 29. Phase 10 & 11 RBAC Isolation: Customers, Credit Ledgers, Quote Revisions & Contact History
+test("29. Phase 10 & 11 RBAC: staff reads /customers & revisions/history only; Owner-only ledgers isolated; zero direct writes", async () => {
+  const ownerDb = testEnv.authenticatedContext(ADMIN_UID, {
+    email: ADMIN_EMAIL,
+    email_verified: true,
+    role: "OWNER",
+    staffActive: true,
+  }).firestore();
+  const custViewDb = testEnv.authenticatedContext("emp_cust_1", {
+    email: "cust@mbinfoware.in",
+    email_verified: true,
+    role: "EMPLOYEE",
+    staffActive: true,
+  }).firestore();
+  const invOnlyDb = testEnv.authenticatedContext("emp_inv_only", {
+    email: "inv@mbinfoware.in",
+    email_verified: true,
+    role: "EMPLOYEE",
+    staffActive: true,
+  }).firestore();
+  const now = pastTime(3000);
+
+  await assertSucceeds(
+    ownerDb.collection("admins").doc("emp_cust_1").set({
+      email: "cust@mbinfoware.in",
+      displayName: "Customer Staff",
+      role: "EMPLOYEE",
+      active: true,
+      mustChangePassword: false,
+      permissions: { CUSTOMERS_VIEW: true },
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    ownerDb.collection("admins").doc("emp_inv_only").set({
+      email: "inv@mbinfoware.in",
+      displayName: "Inventory Staff",
+      role: "EMPLOYEE",
+      active: true,
+      mustChangePassword: false,
+      permissions: { INVENTORY_VIEW: true },
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Authorized staff reads /customers; unrelated staff denied
+  await assertSucceeds(custViewDb.collection("customers").get());
+  await assertFails(invOnlyDb.collection("customers").get());
+  await assertFails(custViewDb.collection("customers").doc("c1").set({ name: "Hack" }));
+
+  // Employee DENIED from Owner-only customer credit ledger; Owner ALLOWED to read only
+  await assertFails(custViewDb.collection("customer_financials").doc("c1").get());
+  await assertFails(custViewDb.collection("customer_ledger_entries").get());
+  await assertSucceeds(ownerDb.collection("customer_financials").doc("c1").get());
+  await assertSucceeds(ownerDb.collection("customer_ledger_entries").get());
+  await assertFails(ownerDb.collection("customer_ledger_entries").doc("e1").set({ amountPaise: 100 }));
+
+  // Quote revisions & contact history readable by staff, immutable to direct client writes
+  await assertSucceeds(custViewDb.collection("quotes").doc("q1").collection("revisions").get());
+  await assertSucceeds(custViewDb.collection("contacts").doc("ct1").collection("history").get());
+  await assertFails(ownerDb.collection("quotes").doc("q1").collection("revisions").doc("rev_1").set({ revision: 1 }));
+  await assertFails(ownerDb.collection("contacts").doc("ct1").collection("history").doc("h1").set({ status: "Read" }));
+});
+
+// 30. Phase 13 Statutory GST Notes: Owner-Only Read, Zero Client Writes
+test("30. Phase 13 GST Credit/Debit Notes: owner-only readable; denied to employees; immutable to clients", async () => {
+  const ownerDb = testEnv.authenticatedContext(ADMIN_UID, {
+    email: ADMIN_EMAIL,
+    email_verified: true,
+    role: "OWNER",
+    staffActive: true,
+  }).firestore();
+  const empDb = testEnv.authenticatedContext("emp_fin_1", {
+    email: "fin@mbinfoware.in",
+    email_verified: true,
+    role: "EMPLOYEE",
+    staffActive: true,
+  }).firestore();
+
+  await assertSucceeds(ownerDb.collection("gst_notes").get());
+  await assertFails(empDb.collection("gst_notes").get());
+  await assertFails(ownerDb.collection("gst_notes").doc("cn_1").set({ noteType: "CREDIT_NOTE" }));
+});
+
 
 
 
