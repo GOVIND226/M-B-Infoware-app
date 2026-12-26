@@ -9,14 +9,21 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mbinfoware.app.core.haptics.AndroidHapticHardwareDriver
+import com.mbinfoware.app.core.haptics.HapticEngine
+import com.mbinfoware.app.core.haptics.HapticPreferences
+import com.mbinfoware.app.core.haptics.HapticSettings
+import com.mbinfoware.app.core.haptics.LocalHapticEngine
 import com.mbinfoware.app.ui.haptics.LocalMbHaptics
 import com.mbinfoware.app.ui.haptics.MbHapticController
-import com.mbinfoware.app.ui.haptics.MbHapticPreferences
 import com.mbinfoware.app.ui.remoteconfig.StorefrontThemePalette
 
 val LocalStorefrontThemePalette = compositionLocalOf { StorefrontThemePalette.DEFAULT }
@@ -80,11 +87,17 @@ fun MbInfowareTheme(
     content: @Composable () -> Unit
 ) {
     val view = LocalView.current
-    val hapticController = remember(view) {
-        MbHapticController(
-            view = view,
-            isEnabledProvider = { MbHapticPreferences.isEnabled(view.context) }
+    val hapticPrefs = remember(view) { HapticPreferences.getInstance(view.context) }
+    val hapticSettings by hapticPrefs.settingsFlow.collectAsStateWithLifecycle(initialValue = HapticSettings())
+    val latestHapticSettings by rememberUpdatedState(hapticSettings)
+    val hapticEngine = remember(view) {
+        HapticEngine(
+            driver = AndroidHapticHardwareDriver(view.context) { view },
+            settingsProvider = { latestHapticSettings }
         )
+    }
+    val hapticController = remember(hapticEngine) {
+        MbHapticController(delegateEngine = hapticEngine)
     }
 
     val semanticColors = remember(remotePalette) {
@@ -158,6 +171,7 @@ fun MbInfowareTheme(
     CompositionLocalProvider(
         LocalStorefrontThemePalette provides remotePalette,
         LocalMbColors provides semanticColors,
+        LocalHapticEngine provides hapticEngine,
         LocalMbHaptics provides hapticController
     ) {
         MaterialTheme(

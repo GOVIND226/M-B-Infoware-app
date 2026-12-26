@@ -133,6 +133,7 @@ fun PrimaryButton(
     isLoading: Boolean = false,
     leadingIcon: ImageVector? = null,
     trailingIcon: ImageVector? = null,
+    playHapticOnClick: Boolean = true,
     testTagValue: String? = null
 ) {
     val colors = MbTheme.colors
@@ -140,7 +141,7 @@ fun PrimaryButton(
     val tagMod = if (testTagValue != null) modifier.testTag(testTagValue) else modifier
     Button(
         onClick = {
-            haptics.click()
+            if (playHapticOnClick) haptics.click()
             onClick()
         },
         enabled = enabled && !isLoading,
@@ -186,6 +187,7 @@ fun SecondaryButton(
     leadingIcon: ImageVector? = null,
     contentColor: Color = MbTheme.colors.primary,
     borderColor: Color = MbTheme.colors.primaryBorder,
+    playHapticOnClick: Boolean = true,
     testTagValue: String? = null
 ) {
     val colors = MbTheme.colors
@@ -193,7 +195,7 @@ fun SecondaryButton(
     val tagMod = if (testTagValue != null) modifier.testTag(testTagValue) else modifier
     OutlinedButton(
         onClick = {
-            haptics.click()
+            if (playHapticOnClick) haptics.click()
             onClick()
         },
         enabled = enabled,

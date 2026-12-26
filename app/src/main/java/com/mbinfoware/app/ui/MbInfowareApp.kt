@@ -78,7 +78,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import com.mbinfoware.app.core.haptics.LocalHapticEngine
+import com.mbinfoware.app.data.ai.AiChatUiState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -169,6 +172,7 @@ fun MbInfowareRoot(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val hapticEngine = LocalHapticEngine.current
     val credentialManager = remember(context) { CredentialManager.create(context) }
     val authEntryViewModel: AuthEntryViewModel = viewModel()
     val authController = authEntryViewModel.controller
@@ -282,6 +286,7 @@ fun MbInfowareRoot(
 
     val launchInteractiveGoogleSignIn = {
         if (authController.tryBeginSignIn()) {
+            hapticEngine.click()
             onGoogleSignInClicked(
                 context = context,
                 credentialManager = credentialManager,
@@ -289,20 +294,24 @@ fun MbInfowareRoot(
                 onAuthSuccess = {
                     val signedInUid = Firebase.auth.currentUser?.uid
                     if (!signedInUid.isNullOrBlank()) {
+                        hapticEngine.success()
                         authController.onSignInSucceeded(signedInUid)
                     } else {
+                        hapticEngine.error()
                         authController.onSignInFailed(
                             AuthErrorFeedback("Sign-in succeeded, but your session could not be verified. Please try again.")
                         )
                     }
                 },
                 onAuthError = { msg ->
+                    hapticEngine.error()
                     authController.onSignInFailed(AuthErrorFeedback(msg))
                 },
                 onAuthCancelled = {
                     authController.onSignInCancelled()
                 },
                 onAuthErrorDetailed = { feedback ->
+                    hapticEngine.error()
                     authController.onSignInFailed(feedback)
                 }
             )
@@ -540,10 +549,31 @@ private fun StoreHost(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val remoteConfig by remoteConfigViewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
+    val hapticEngine = LocalHapticEngine.current
+    val composeHaptic = LocalHapticFeedback.current
     val featureFlags = remoteConfig.featureFlags
     val palette = remoteConfig.themePalette
 
+    LaunchedEffect(viewModel, hapticEngine, composeHaptic) {
+        viewModel.hapticEvents.collect { event ->
+            hapticEngine.perform(event, composeHaptic)
+        }
+    }
+
+    var wasAiGenerating by remember { mutableStateOf(false) }
+    LaunchedEffect(state.aiChatState) {
+        val current = state.aiChatState
+        val isNowGenerating = current is AiChatUiState.Loading || current is AiChatUiState.Streaming
+        if (wasAiGenerating && current is AiChatUiState.Idle && state.aiMessages.lastOrNull()?.isUser == false) {
+            hapticEngine.softTap()
+        } else if (wasAiGenerating && current is AiChatUiState.Error) {
+            hapticEngine.error()
+        }
+        wasAiGenerating = isNowGenerating
+    }
+
     val triggerSignOut = {
+        hapticEngine.heavyImpact()
         onSignOut {
             remoteConfigViewModel.stopSession()
             viewModel.stopSessionStreams()
@@ -765,6 +795,7 @@ private fun StoreHost(
                                                 selected = selected,
                                                 onClick = {
                                                     if (!selected) {
+                                                        hapticEngine.microTick(composeHaptic)
                                                         viewModel.navigateTo(tab.page, isBottomTab = true)
                                                     }
                                                 },

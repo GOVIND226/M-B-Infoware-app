@@ -9,6 +9,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.platform.LocalContext
+import com.mbinfoware.app.core.haptics.HapticEngine
+import com.mbinfoware.app.core.haptics.HapticType
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -71,11 +73,15 @@ class MbHapticController(
     private val view: View? = null,
     private val isEnabledProvider: () -> Boolean = { true },
     private val clockMs: () -> Long = { System.currentTimeMillis() },
-    private val minIntervalMs: Long = DEFAULT_MIN_INTERVAL_MS
+    private val minIntervalMs: Long = DEFAULT_MIN_INTERVAL_MS,
+    private val delegateEngine: HapticEngine? = null
 ) {
     private var lastTriggerMs: Long = -1L
 
     fun trigger(type: MbHapticType): Boolean {
+        if (delegateEngine != null) {
+            return delegateEngine.perform(type.toCoreHapticType())
+        }
         if (!isEnabledProvider()) return false
         val now = clockMs()
         if (lastTriggerMs >= 0L && (now - lastTriggerMs) < minIntervalMs) return false
@@ -84,6 +90,15 @@ class MbHapticController(
         if (!targetView.isHapticFeedbackEnabled) return false
         val constant = mapToPlatformConstant(type, Build.VERSION.SDK_INT)
         return runCatching { targetView.performHapticFeedback(constant) }.getOrDefault(false)
+    }
+
+    private fun MbHapticType.toCoreHapticType(): HapticType = when (this) {
+        MbHapticType.TICK -> HapticType.MICRO_TICK
+        MbHapticType.CLICK -> HapticType.CLICK
+        MbHapticType.SUCCESS -> HapticType.SUCCESS
+        MbHapticType.WARNING -> HapticType.WARNING
+        MbHapticType.ERROR -> HapticType.ERROR
+        MbHapticType.HEAVY -> HapticType.HEAVY_IMPACT
     }
 
     fun tick() = trigger(MbHapticType.TICK)

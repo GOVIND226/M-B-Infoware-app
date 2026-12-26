@@ -128,6 +128,7 @@ dependencies {
     implementation(libs.firebase.appcheck.recaptcha)
     debugImplementation(libs.firebase.appcheck.debug)
     implementation(libs.play.app.update.ktx)
+    implementation(libs.androidx.datastore.preferences)
 
     implementation(libs.androidx.credentials)
     implementation(libs.androidx.credentials.play.services)

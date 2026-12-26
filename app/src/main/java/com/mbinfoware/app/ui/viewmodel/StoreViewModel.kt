@@ -10,6 +10,7 @@ import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.mbinfoware.app.BuildConfig
+import com.mbinfoware.app.core.haptics.HapticType
 import com.mbinfoware.app.data.ai.AiChatCoordinator
 import com.mbinfoware.app.data.ai.AiChatMessage
 import com.mbinfoware.app.data.ai.AiChatUiState
@@ -39,8 +40,11 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelChildren
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
@@ -150,6 +154,21 @@ class StoreViewModel(
         )
     )
     val uiState: StateFlow<StoreUiState> = _uiState.asStateFlow()
+
+    private val _hapticEvents = MutableSharedFlow<HapticType>(extraBufferCapacity = 16)
+    val hapticEvents: SharedFlow<HapticType> = _hapticEvents.asSharedFlow()
+    private var lastHapticOrderId: String? = null
+
+    private fun emitHaptic(type: HapticType) {
+        _hapticEvents.tryEmit(type)
+    }
+
+    private fun emitOrderConfirmedHapticOnce(orderId: String) {
+        if (lastHapticOrderId != orderId) {
+            lastHapticOrderId = orderId
+            emitHaptic(HapticType.SUCCESS)
+        }
+    }
 
     private val aiChatCoordinator = AiChatCoordinator(
         currentUserId = currentUserId.ifBlank { "guest" },
@@ -307,6 +326,7 @@ class StoreViewModel(
                             null
                         }
                         if (matched != null) {
+                            emitOrderConfirmedHapticOnce(matched.id)
                             st.copy(
                                 orders = orders,
                                 isBusy = false,
@@ -693,19 +713,25 @@ class StoreViewModel(
             return
         }
         if (product.stock <= 0L) {
+            emitHaptic(HapticType.WARNING)
             showToast("${product.name} is currently out of stock")
             return
         }
         val currentQty = _uiState.value.cartQuantityFor(product.id)
         val maxAllowed = minOf(InputValidators.MAX_ITEM_QUANTITY, product.stock)
         if (currentQty >= maxAllowed) {
+            emitHaptic(HapticType.WARNING)
             showToast("Maximum available quantity ($maxAllowed) reached for ${product.name}")
             return
         }
         val exists = currentQty > 0L
         viewModelScope.launch {
             repository.setCartQuantity(currentUserId, product, currentQty + 1L, exists)
-                .onFailure { showToast(it.localizedMessage ?: "Failed to update cart") }
+                .onSuccess { emitHaptic(HapticType.CLICK) }
+                .onFailure {
+                    emitHaptic(HapticType.ERROR)
+                    showToast(it.localizedMessage ?: "Failed to update cart")
+                }
         }
     }
 
@@ -724,7 +750,11 @@ class StoreViewModel(
             )
         viewModelScope.launch {
             repository.setCartQuantity(currentUserId, product, existing.quantity - 1L, true)
-                .onFailure { showToast(it.localizedMessage ?: "Failed to update cart") }
+                .onSuccess { emitHaptic(if (existing.quantity <= 1L) HapticType.HEAVY_IMPACT else HapticType.CLICK) }
+                .onFailure {
+                    emitHaptic(HapticType.ERROR)
+                    showToast(it.localizedMessage ?: "Failed to update cart")
+                }
         }
     }
 
@@ -734,7 +764,11 @@ class StoreViewModel(
         val product = Product(id = existing.productId, name = existing.productName, price = existing.price, mrp = existing.mrp, stock = 1L)
         viewModelScope.launch {
             repository.setCartQuantity(currentUserId, product, 0L, true)
-                .onFailure { showToast(it.localizedMessage ?: "Failed to remove item") }
+                .onSuccess { emitHaptic(HapticType.HEAVY_IMPACT) }
+                .onFailure {
+                    emitHaptic(HapticType.ERROR)
+                    showToast(it.localizedMessage ?: "Failed to remove item")
+                }
         }
     }
 
@@ -747,9 +781,13 @@ class StoreViewModel(
         viewModelScope.launch {
             repository.toggleWishlist(currentUserId, productId, currentlySaved)
                 .onSuccess {
+                    emitHaptic(if (currentlySaved) HapticType.SOFT_TAP else HapticType.DOUBLE_PULSE)
                     showToast(if (currentlySaved) "Removed from wishlist" else "Saved to wishlist")
                 }
-                .onFailure { showToast(it.localizedMessage ?: "Failed to update wishlist") }
+                .onFailure {
+                    emitHaptic(HapticType.ERROR)
+                    showToast(it.localizedMessage ?: "Failed to update wishlist")
+                }
         }
     }
 
@@ -1030,6 +1068,7 @@ class StoreViewModel(
                 liveCatalog = currentCatalog,
                 serviceAreaConfig = currentAreas
             ).onSuccess { order ->
+                emitOrderConfirmedHapticOnce(order.id)
                 // Non-blocking audit log so telemetry never delays OrderConfirmationScreen
                 streamsScope.launch {
                     runCatching {
@@ -1078,6 +1117,7 @@ class StoreViewModel(
 
                 val liveOrder = cur.orders.firstOrNull { it.id == expectedOrderId }
                 if (liveOrder != null) {
+                    emitOrderConfirmedHapticOnce(liveOrder.id)
                     _uiState.update {
                         it.copy(
                             isBusy = false,
@@ -1092,6 +1132,7 @@ class StoreViewModel(
                         )
                     }
                 } else {
+                    emitHaptic(HapticType.ERROR)
                     _uiState.update {
                         it.copy(
                             isBusy = false,
@@ -1109,6 +1150,7 @@ class StoreViewModel(
         viewModelScope.launch {
             repository.fetchOrderItems(order.id, currentUserId)
                 .onSuccess { items ->
+                    emitHaptic(HapticType.DOUBLE_PULSE)
                     _uiState.update { it.copy(activeInvoiceItems = items) }
                 }
         }
@@ -1121,8 +1163,14 @@ class StoreViewModel(
         viewModelScope.launch {
             _uiState.update { it.copy(isBusy = true) }
             repository.cancelOrderByOwner(orderId)
-                .onSuccess { showToast("Order cancelled") }
-                .onFailure { showToast(it.localizedMessage ?: "Cannot cancel order in current stage") }
+                .onSuccess {
+                    emitHaptic(HapticType.HEAVY_IMPACT)
+                    showToast("Order cancelled")
+                }
+                .onFailure {
+                    emitHaptic(HapticType.ERROR)
+                    showToast(it.localizedMessage ?: "Cannot cancel order in current stage")
+                }
             _uiState.update { it.copy(isBusy = false) }
         }
     }
@@ -1135,9 +1183,11 @@ class StoreViewModel(
             _uiState.update { it.copy(isBusy = true) }
             repository.acceptQuoteOffer(currentUserId, quoteId)
                 .onSuccess {
+                    emitHaptic(HapticType.SUCCESS)
                     _uiState.update { it.copy(isBusy = false, snackbarMessage = "Quote accepted! Our B2B team will confirm dispatch.") }
                 }
                 .onFailure { err ->
+                    emitHaptic(HapticType.ERROR)
                     _uiState.update { it.copy(isBusy = false, snackbarMessage = err.localizedMessage ?: "Could not accept quote") }
                 }
         }
@@ -1153,6 +1203,7 @@ class StoreViewModel(
             _uiState.update { it.copy(isBusy = true) }
             repository.createQuoteRequest(currentUserId, product, name, email, phone, quantity, notes)
                 .onSuccess {
+                    emitHaptic(HapticType.SUCCESS)
                     _uiState.update {
                         it.copy(
                             isBusy = false,
@@ -1163,6 +1214,7 @@ class StoreViewModel(
                     }
                 }
                 .onFailure { err ->
+                    emitHaptic(HapticType.ERROR)
                     _uiState.update {
                         it.copy(isBusy = false, snackbarMessage = err.localizedMessage ?: "Failed to submit quote")
                     }
@@ -1180,10 +1232,12 @@ class StoreViewModel(
             _uiState.update { it.copy(isBusy = true) }
             repository.createContactInquiry(currentUserId, name, email, phone, subject, message)
                 .onSuccess {
+                    emitHaptic(HapticType.SUCCESS)
                     _uiState.update { it.copy(isBusy = false, snackbarMessage = "Inquiry sent! Our team will reach out shortly.") }
                     onSuccess()
                 }
                 .onFailure { err ->
+                    emitHaptic(HapticType.ERROR)
                     _uiState.update { it.copy(isBusy = false, snackbarMessage = err.localizedMessage ?: "Failed to send message") }
                 }
         }
@@ -1210,8 +1264,10 @@ class StoreViewModel(
                 comment = comment,
                 verifiedBuyer = verifiedBuyer
             ).onSuccess {
+                emitHaptic(HapticType.SUCCESS)
                 _uiState.update { it.copy(isBusy = false, snackbarMessage = "Thank you for your review!") }
             }.onFailure { err ->
+                emitHaptic(HapticType.ERROR)
                 _uiState.update {
                     it.copy(isBusy = false, snackbarMessage = err.localizedMessage ?: "Failed to post review")
                 }
@@ -1225,9 +1281,11 @@ class StoreViewModel(
             _uiState.update { it.copy(isBusy = true) }
             repository.deleteProductReview(currentUserId, productId)
                 .onSuccess {
+                    emitHaptic(HapticType.HEAVY_IMPACT)
                     _uiState.update { it.copy(isBusy = false, snackbarMessage = "Review deleted") }
                 }
                 .onFailure { err ->
+                    emitHaptic(HapticType.ERROR)
                     _uiState.update {
                         it.copy(isBusy = false, snackbarMessage = err.localizedMessage ?: "Could not delete review")
                     }

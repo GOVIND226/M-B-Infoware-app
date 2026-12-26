@@ -365,6 +365,7 @@ fun QuoteRequestDialog(
                     onClick = { onSubmit(name, email, phone, parsedQty.coerceAtLeast(1L), notes) },
                     enabled = !isBusy && InputValidators.isValidQuoteInput(name, email, phone, parsedQty),
                     isLoading = isBusy,
+                    playHapticOnClick = false,
                     testTagValue = "submit_quote_button",
                     modifier = Modifier.weight(1f)
                 )

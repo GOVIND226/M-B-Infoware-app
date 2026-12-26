@@ -41,6 +41,15 @@ import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Vibration
+import androidx.compose.material3.Switch
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mbinfoware.app.core.haptics.HapticIntensity
+import com.mbinfoware.app.core.haptics.HapticPreferences
+import com.mbinfoware.app.core.haptics.HapticSettings
+import com.mbinfoware.app.core.haptics.LocalHapticEngine
+import kotlinx.coroutines.launch
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.compose.ui.platform.LocalContext
@@ -194,6 +203,10 @@ fun AccountScreen(
                             }
                         }
                     }
+                }
+
+                item {
+                    HapticFeedbackPreferenceCard()
                 }
 
                 item {
@@ -369,6 +382,10 @@ fun AccountScreen(
 
                         item {
                             NotificationAlertsPreferenceCard()
+                        }
+
+                        item {
+                            HapticFeedbackPreferenceCard()
                         }
 
                         item {
@@ -744,6 +761,99 @@ private fun NotificationAlertsPreferenceCard() {
                         .testTag("account_enable_notifications_button")
                 ) {
                     Text("Enable Push Alerts", fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HapticFeedbackPreferenceCard() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val hapticPrefs = remember(context) { HapticPreferences.getInstance(context) }
+    val settings by hapticPrefs.settingsFlow.collectAsStateWithLifecycle(initialValue = HapticSettings())
+    val hapticEngine = LocalHapticEngine.current
+
+    Card(
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = SurfaceWhite),
+        border = BorderStroke(1.dp, BorderHairline),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                    Icon(
+                        imageVector = Icons.Filled.Vibration,
+                        contentDescription = null,
+                        tint = if (settings.enabled) BrandBlue else InkMuted,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Column {
+                        Text(
+                            text = "Touch Haptic Feedback",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = InkPrimary
+                        )
+                        Text(
+                            text = "Subtle vibration feedback on taps, orders & alerts",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = InkSecondary
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Switch(
+                    checked = settings.enabled,
+                    onCheckedChange = { enabled ->
+                        scope.launch {
+                            hapticPrefs.setEnabled(enabled)
+                            if (enabled) hapticEngine.click()
+                        }
+                    },
+                    modifier = Modifier.testTag("haptics_enabled_switch")
+                )
+            }
+
+            if (settings.enabled) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    HapticIntensity.entries.forEach { level ->
+                        val isSelected = settings.intensity == level
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (isSelected) BrandBlue else CanvasBg,
+                            border = BorderStroke(1.dp, if (isSelected) BrandBlue else BorderHairline),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .semantics { selected = isSelected }
+                                .clickable(role = Role.RadioButton) {
+                                    scope.launch {
+                                        hapticPrefs.setIntensity(level)
+                                        hapticEngine.softTap()
+                                    }
+                                }
+                                .testTag("haptic_intensity_${level.name.lowercase()}")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = level.label,
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                    color = if (isSelected) Color.White else InkPrimary
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }

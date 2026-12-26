@@ -779,6 +779,7 @@ fun CheckoutScreen(
                     },
                     enabled = canSubmit,
                     isLoading = isSubmittingOrder,
+                    playHapticOnClick = false,
                     testTagValue = "checkout_place_order_button",
                     modifier = Modifier.fillMaxWidth()
                 )
