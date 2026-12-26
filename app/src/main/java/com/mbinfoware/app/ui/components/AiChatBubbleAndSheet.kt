@@ -716,10 +716,10 @@ private fun ChatMessageBubble(
                             enabled = product.stock > 0,
                             shape = RoundedCornerShape(10.dp),
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = if (qtyInCart > 0L) ActionGreen else ActionGreenSoft,
-                                contentColor = if (qtyInCart > 0L) SurfaceWhite else ActionGreen
+                                containerColor = if (qtyInCart > 0L) ActionGreenSoft else BrandBlue,
+                                contentColor = if (qtyInCart > 0L) ActionGreen else SurfaceWhite
                             ),
-                            border = BorderStroke(1.dp, if (qtyInCart > 0L) ActionGreen else ActionGreenBorder),
+                            border = BorderStroke(1.dp, if (qtyInCart > 0L) ActionGreenBorder else BrandBlue),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                             modifier = Modifier.height(48.dp)
                         ) {

@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -56,6 +57,10 @@ import androidx.compose.ui.window.Dialog
 import com.mbinfoware.app.data.model.InputValidators
 import com.mbinfoware.app.data.model.Product
 import com.mbinfoware.app.ui.components.BlinkitProductCard
+import com.mbinfoware.app.ui.components.EmptyState
+import com.mbinfoware.app.ui.components.PrimaryButton
+import com.mbinfoware.app.ui.components.SecondaryButton
+import com.mbinfoware.app.ui.components.StandardDialog
 import com.mbinfoware.app.ui.theme.BorderHairline
 import com.mbinfoware.app.ui.theme.BrandBlue
 import com.mbinfoware.app.ui.theme.InkMuted
@@ -272,47 +277,19 @@ fun ShopScreen(
 
             if (filtered.isEmpty() && !state.isSearchingProducts) {
                 item {
-                    Surface(
-                        shape = RoundedCornerShape(22.dp),
-                        color = palette.surface,
-                        border = BorderStroke(1.dp, BorderHairline),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(28.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Text(
-                                text = if (state.searchQuery.isNotBlank()) {
-                                    "No products found for \"${state.searchQuery.trim()}\""
-                                } else {
-                                    "No products match these filters"
-                                },
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                color = palette.textPrimary,
-                                textAlign = TextAlign.Center
-                            )
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Text(
-                                text = "Try searching for HP, Canon, Dell, or tap Show All Products.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = InkSecondary,
-                                textAlign = TextAlign.Center
-                            )
-                            Spacer(modifier = Modifier.height(16.dp))
-                            Button(
-                                onClick = onResetFilters,
-                                shape = RoundedCornerShape(14.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = palette.primary,
-                                    contentColor = Color.White
-                                ),
-                                modifier = Modifier.height(48.dp).testTag("empty_reset_filters_button")
-                            ) {
-                                Text("Show All Products", fontWeight = FontWeight.Bold)
-                            }
-                        }
-                    }
+                    EmptyState(
+                        title = if (state.searchQuery.isNotBlank()) {
+                            "No products found for \"${state.searchQuery.trim()}\""
+                        } else {
+                            "No products match these filters"
+                        },
+                        message = "Try a different keyword or tap one of our popular searches below.",
+                        suggestions = listOf("Canon", "HP LaserJet", "12A Toner", "USB-C Charger"),
+                        onSuggestionClick = onQuickSearch,
+                        actionLabel = "Show All Products",
+                        actionTestTag = "empty_reset_filters_button",
+                        onAction = onResetFilters
+                    )
                 }
             } else {
                 items(
@@ -364,43 +341,33 @@ fun QuoteRequestDialog(
     var notes by rememberSaveable(product.id) { mutableStateOf("") }
     val parsedQty = qty.toLongOrNull() ?: 0L
 
-    Dialog(onDismissRequest = onDismiss) {
-        Surface(
-            shape = RoundedCornerShape(24.dp),
-            color = SurfaceWhite,
-            border = BorderStroke(1.dp, BorderHairline),
-            modifier = Modifier.fillMaxWidth()
+    StandardDialog(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier.verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Column(
-                modifier = Modifier
-                    .verticalScroll(rememberScrollState())
-                    .padding(22.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Text("Ask for Bulk Price", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold), color = InkPrimary)
-                Text(product.name, style = MaterialTheme.typography.bodyMedium, color = BrandBlue, fontWeight = FontWeight.SemiBold)
-                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Your Name *") }, singleLine = true, keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words), modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = email, onValueChange = { email = it }, label = { Text("Email *") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = phone, onValueChange = { phone = it }, label = { Text("Phone Number *") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone), modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = qty, onValueChange = { qty = it.filter(Char::isDigit) }, label = { Text("How many units? *") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = notes, onValueChange = { notes = it }, label = { Text("Extra Notes / GSTIN (Optional)") }, modifier = Modifier.fillMaxWidth())
+            Text("Ask for Bulk Price", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold), color = InkPrimary)
+            Text(product.name, style = MaterialTheme.typography.bodyMedium, color = BrandBlue, fontWeight = FontWeight.SemiBold)
+            OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Your Name *") }, singleLine = true, keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words), modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value = email, onValueChange = { email = it }, label = { Text("Email *") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value = phone, onValueChange = { phone = it }, label = { Text("Phone Number *") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone), modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value = qty, onValueChange = { qty = it.filter(Char::isDigit) }, label = { Text("How many units? *") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value = notes, onValueChange = { notes = it }, label = { Text("Extra Notes / GSTIN (Optional)") }, modifier = Modifier.fillMaxWidth())
 
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) {
-                    OutlinedButton(onClick = onDismiss, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f).height(48.dp)) {
-                        Text("Cancel")
-                    }
-                    Button(
-                        onClick = {
-                            onSubmit(name, email, phone, parsedQty.coerceAtLeast(1L), notes)
-                        },
-                        enabled = !isBusy && InputValidators.isValidQuoteInput(name, email, phone, parsedQty),
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = BrandBlue, contentColor = Color.White),
-                        modifier = Modifier.weight(1f).height(48.dp).testTag("submit_quote_button")
-                    ) {
-                        Text("Send Request", fontWeight = FontWeight.Bold)
-                    }
-                }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) {
+                SecondaryButton(
+                    text = "Cancel",
+                    onClick = onDismiss,
+                    modifier = Modifier.weight(1f)
+                )
+                PrimaryButton(
+                    text = "Send Request",
+                    onClick = { onSubmit(name, email, phone, parsedQty.coerceAtLeast(1L), notes) },
+                    enabled = !isBusy && InputValidators.isValidQuoteInput(name, email, phone, parsedQty),
+                    isLoading = isBusy,
+                    testTagValue = "submit_quote_button",
+                    modifier = Modifier.weight(1f)
+                )
             }
         }
     }

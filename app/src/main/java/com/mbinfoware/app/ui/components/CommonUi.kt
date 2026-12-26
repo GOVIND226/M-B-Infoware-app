@@ -699,8 +699,8 @@ fun FloatingCartBar(
     ) {
         Surface(
             shape = RoundedCornerShape(18.dp),
-            color = ActionGreenDeep,
-            shadowElevation = 8.dp,
+            color = BrandBlueDark,
+            shadowElevation = 6.dp,
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 10.dp)
@@ -914,39 +914,7 @@ fun MbFooter(
                 color = InkMuted
             )
 
-            Spacer(modifier = Modifier.height(16.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                Button(
-                    onClick = {
-                        runCatching {
-                            context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:${BusinessInfo.PHONE_RAW}")))
-                        }
-                    },
-                    shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = palette.primary, contentColor = Color.White),
-                    contentPadding = PaddingValues(vertical = 12.dp),
-                    modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp)
-                ) {
-                    Icon(Icons.Filled.Call, contentDescription = null, modifier = Modifier.size(17.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Call Store", fontWeight = FontWeight.Bold)
-                }
-                OutlinedButton(
-                    onClick = {
-                        runCatching {
-                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/${BusinessInfo.WHATSAPP_NUMBER}")))
-                        }
-                    },
-                    border = BorderStroke(1.dp, BorderStrong),
-                    shape = RoundedCornerShape(14.dp),
-                    contentPadding = PaddingValues(vertical = 12.dp),
-                    modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp)
-                ) {
-                    Text("WhatsApp", fontWeight = FontWeight.Bold, color = ActionGreen)
-                }
-            }
-
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(12.dp))
             HorizontalDivider(color = BorderHairline)
             Spacer(modifier = Modifier.height(6.dp))
             FlowRow(

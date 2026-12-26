@@ -873,7 +873,7 @@ fun AddressEditorBottomSheet(
                         border = BorderStroke(1.dp, if (chosen) BrandBlue else BorderHairline),
                         modifier = Modifier
                             .weight(1f)
-                            .height(44.dp)
+                            .height(48.dp)
                             .clip(RoundedCornerShape(12.dp))
                             .clickable { selectedPreset = preset }
                     ) {

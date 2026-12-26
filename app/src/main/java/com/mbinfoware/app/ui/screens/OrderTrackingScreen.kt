@@ -58,6 +58,7 @@ import com.mbinfoware.app.data.model.OrderRecord
 import com.mbinfoware.app.data.model.QuoteRequest
 import com.mbinfoware.app.data.model.formatInr
 import com.mbinfoware.app.data.model.formatTimestamp
+import com.mbinfoware.app.ui.components.OrderStatusTimeline
 import com.mbinfoware.app.ui.theme.ActionGreen
 import com.mbinfoware.app.ui.theme.ActionGreenBorder
 import com.mbinfoware.app.ui.theme.ActionGreenSoft
@@ -427,7 +428,7 @@ private fun QuoteTrackCard(
                     onClick = onAcceptQuote,
                     enabled = !isBusy,
                     shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = ActionGreen, contentColor = Color.White),
+                    colors = ButtonDefaults.buttonColors(containerColor = BrandBlue, contentColor = Color.White),
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(48.dp)
@@ -509,42 +510,10 @@ private fun OrderTrackCard(
             }
 
             if (order.status != "Cancelled") {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    steps.forEachIndexed { idx, (_, displayLabel) ->
-                        val reached = currentStepIndex >= idx
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier
-                                .weight(1f)
-                                .semantics { stateDescription = if (reached) "Completed" else "Pending" }
-                        ) {
-                            Surface(
-                                shape = CircleShape,
-                                color = if (reached) ActionGreen else SurfaceSoft,
-                                border = BorderStroke(1.dp, if (reached) ActionGreen else BorderHairline),
-                                modifier = Modifier.size(28.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    if (reached) {
-                                        Icon(Icons.Filled.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
-                                    }
-                                }
-                            }
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Text(
-                                text = displayLabel,
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontWeight = if (reached) FontWeight.Bold else FontWeight.Normal
-                                ),
-                                color = if (reached) InkPrimary else InkMuted
-                            )
-                        }
-                    }
-                }
+                OrderStatusTimeline(
+                    orderStatus = order.status,
+                    modifier = Modifier.padding(vertical = 4.dp)
+                )
             }
 
             Text(order.itemsSummary, style = MaterialTheme.typography.bodyMedium, color = InkSecondary)

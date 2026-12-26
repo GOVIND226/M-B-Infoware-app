@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -74,6 +75,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -85,7 +87,10 @@ import com.mbinfoware.app.data.model.PincodeServiceabilityStatus
 import com.mbinfoware.app.data.model.Product
 import com.mbinfoware.app.data.model.formatInr
 import com.mbinfoware.app.data.model.formatTimestamp
+import com.mbinfoware.app.ui.components.MbKeyValueRow
+import com.mbinfoware.app.ui.components.PrimaryButton
 import com.mbinfoware.app.ui.components.ProductCatalogImage
+import com.mbinfoware.app.ui.components.SuccessState
 import com.mbinfoware.app.ui.theme.ActionGreen
 import com.mbinfoware.app.ui.theme.ActionGreenDeep
 import com.mbinfoware.app.ui.theme.ActionGreenSoft
@@ -200,8 +205,18 @@ fun CartBottomSheet(
                                 )
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(entry.productName, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = InkPrimary, maxLines = 1)
-                                    Text("${formatInr(entry.price)} × ${entry.quantity} (incl. GST)", style = MaterialTheme.typography.bodySmall, color = InkSecondary)
+                                    Text(
+                                        text = entry.productName,
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = InkPrimary,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "${formatInr(entry.price)} × ${entry.quantity} = ${formatInr(entry.lineTotal)} (incl. GST)",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = InkSecondary
+                                    )
                                 }
                                 Surface(shape = RoundedCornerShape(12.dp), color = BrandBlue) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -264,23 +279,13 @@ fun CartBottomSheet(
                     }
                 }
 
-                Button(
+                PrimaryButton(
+                    text = "Continue to Checkout • ${formatInr(state.cartGrandTotal)}",
                     onClick = onProceedCheckout,
-                    shape = RoundedCornerShape(16.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = ActionGreenDeep, contentColor = Color.White),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(54.dp)
-                        .testTag("cart_proceed_checkout_button")
-                ) {
-                    Text(
-                        text = "Continue to Checkout • ${formatInr(state.cartGrandTotal)}",
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
-                        color = Color.White
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
-                }
+                    trailingIcon = Icons.AutoMirrored.Filled.ArrowForward,
+                    testTagValue = "cart_proceed_checkout_button",
+                    modifier = Modifier.fillMaxWidth()
+                )
                 Spacer(modifier = Modifier.height(18.dp))
             }
         }
@@ -289,11 +294,7 @@ fun CartBottomSheet(
 
 @Composable
 private fun BillRow(label: String, value: String, valueColor: Color = InkPrimary) {
-    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(label, style = MaterialTheme.typography.bodyMedium, color = InkSecondary, modifier = Modifier.weight(1f))
-        Spacer(modifier = Modifier.width(8.dp))
-        Text(value, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold), color = valueColor)
-    }
+    MbKeyValueRow(label = label, value = value, valueColor = valueColor)
 }
 
 @Composable
@@ -608,15 +609,17 @@ fun CheckoutScreen(
                                             containerColor = ActionGreenDeep,
                                             contentColor = Color.White
                                         ),
+                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .height(46.dp)
+                                            .heightIn(min = 48.dp)
                                             .testTag("checkout_whatsapp_outside_zone_button")
                                     ) {
                                         Text(
                                             text = "Enquire on WhatsApp for Outside Delivery",
                                             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                            color = Color.White
+                                            color = Color.White,
+                                            textAlign = TextAlign.Center
                                         )
                                     }
                                 }
@@ -755,7 +758,12 @@ fun CheckoutScreen(
             modifier = Modifier.fillMaxWidth()
         ) {
             Box(modifier = Modifier.widthIn(max = 680.dp).fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
-                Button(
+                PrimaryButton(
+                    text = when {
+                        isSubmittingOrder -> "Confirming your order..."
+                        isOutOfZone -> "Outside Active Delivery Zone (${pincode.trim()})"
+                        else -> "Confirm & Place Order • ${formatInr(effectiveTotals.total)}"
+                    },
                     onClick = {
                         onPlaceOrder(
                             name,
@@ -770,37 +778,10 @@ fun CheckoutScreen(
                         )
                     },
                     enabled = canSubmit,
-                    shape = RoundedCornerShape(16.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = ActionGreenDeep, contentColor = Color.White),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(54.dp)
-                        .testTag("checkout_place_order_button")
-                ) {
-                    if (isSubmittingOrder) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            CircularProgressIndicator(modifier = Modifier.size(20.dp), color = Color.White, strokeWidth = 2.5.dp)
-                            Text(
-                                text = "Confirming your order...",
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
-                                color = Color.White
-                            )
-                        }
-                    } else {
-                        Text(
-                            text = if (isOutOfZone) {
-                                "Outside Active Delivery Zone (${pincode.trim()})"
-                            } else {
-                                "Confirm & Place Order • ${formatInr(effectiveTotals.total)}"
-                            },
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
-                            color = Color.White
-                        )
-                    }
-                }
+                    isLoading = isSubmittingOrder,
+                    testTagValue = "checkout_place_order_button",
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
         }
     }
@@ -823,19 +804,9 @@ fun OrderConfirmationScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            Surface(shape = CircleShape, color = ActionGreenSoft, modifier = Modifier.size(90.dp)) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(Icons.Filled.CheckCircle, contentDescription = "Confirmed", tint = ActionGreen, modifier = Modifier.size(54.dp))
-                }
-            }
-            Spacer(modifier = Modifier.height(18.dp))
-            Text("Order Placed!", style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.ExtraBold), color = InkPrimary)
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(
-                text = "Thank you! Order ${order.orderNumber} is confirmed and we are preparing it now.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = InkSecondary,
-                textAlign = TextAlign.Center
+            SuccessState(
+                title = "Order Placed!",
+                message = "Thank you! Order ${order.orderNumber} is confirmed and we are preparing it now."
             )
 
             Spacer(modifier = Modifier.height(20.dp))
@@ -845,13 +816,27 @@ fun OrderConfirmationScreen(
                 border = BorderStroke(1.dp, BorderHairline),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    BillRow("Order Number", order.orderNumber)
-                    BillRow("Payment", order.paymentMethod)
-                    BillRow("Status", order.status, ActionGreen)
-                    BillRow("Items", order.itemsSummary)
-                    HorizontalDivider(color = BorderHairline, modifier = Modifier.padding(vertical = 4.dp))
-                    BillRow("Total (incl. 18% GST)", formatInr(order.total), BrandBlue)
+                Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    MbKeyValueRow("Order Number", order.orderNumber)
+                    MbKeyValueRow("Payment", order.paymentMethod)
+                    MbKeyValueRow("Status", order.status, valueColor = ActionGreen)
+                    HorizontalDivider(color = BorderHairline, modifier = Modifier.padding(vertical = 2.dp))
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("Items Ordered", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = InkSecondary)
+                        Text(order.itemsSummary, style = MaterialTheme.typography.bodyMedium, color = InkPrimary)
+                    }
+                    if (order.customerAddress.isNotBlank()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text("Delivery Address", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = InkSecondary)
+                            Text(
+                                text = "${order.customerAddress}, ${order.customerCity} - ${order.customerPincode}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = InkPrimary
+                            )
+                        }
+                    }
+                    HorizontalDivider(color = BorderHairline, modifier = Modifier.padding(vertical = 2.dp))
+                    MbKeyValueRow("Total (incl. 18% GST)", formatInr(order.total), valueColor = BrandBlue)
                 }
             }
 

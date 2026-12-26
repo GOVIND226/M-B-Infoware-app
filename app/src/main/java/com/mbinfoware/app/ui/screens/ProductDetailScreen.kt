@@ -413,7 +413,7 @@ fun ProductDetailScreen(
                                 onClick = onOpenCart,
                                 shape = RoundedCornerShape(14.dp),
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = ActionGreenDeep,
+                                    containerColor = palette.accent,
                                     contentColor = Color.White
                                 ),
                                 contentPadding = PaddingValues(horizontal = 14.dp),
@@ -788,7 +788,7 @@ fun ProductDetailScreen(
                             }
 
                             Text(
-                                text = "Inclusive of 18% GST (9% CGST + 9% SGST) • HSN ${product.effectiveHsnCode}",
+                                text = "Inclusive of 18% GST (9% CGST + 9% SGST) • HSN ${product.effectiveHsnCode}\nFREE delivery on orders ≥ ₹5,000 (₹149 below)",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = InkMuted
                             )

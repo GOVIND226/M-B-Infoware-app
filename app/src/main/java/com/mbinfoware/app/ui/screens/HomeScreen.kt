@@ -309,20 +309,24 @@ private fun HomeWelcomeHeroSection(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(palette.primarySoft.copy(alpha = 0.72f), palette.surface)
-                        )
-                    )
+                    .background(palette.surface)
                     .padding(22.dp)
             ) {
-                Text(
-                    text = hero.badgeText,
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                    color = palette.primary,
-                    modifier = Modifier.testTag("home_hero_badge")
-                )
-                Spacer(modifier = Modifier.height(8.dp))
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = palette.primarySoft,
+                    border = BorderStroke(1.dp, palette.primaryBorder)
+                ) {
+                    Text(
+                        text = hero.badgeText,
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = palette.primary,
+                        modifier = Modifier
+                            .padding(horizontal = 12.dp, vertical = 5.dp)
+                            .testTag("home_hero_badge")
+                    )
+                }
+                Spacer(modifier = Modifier.height(12.dp))
                 Text(
                     text = hero.headline,
                     style = MaterialTheme.typography.headlineMedium.copy(

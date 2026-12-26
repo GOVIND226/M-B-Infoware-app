@@ -763,7 +763,11 @@ private fun StoreHost(
                                             val selected = state.currentPage == tab.page
                                             NavigationBarItem(
                                                 selected = selected,
-                                                onClick = { viewModel.navigateTo(tab.page, isBottomTab = true) },
+                                                onClick = {
+                                                    if (!selected) {
+                                                        viewModel.navigateTo(tab.page, isBottomTab = true)
+                                                    }
+                                                },
                                                 icon = { Icon(tab.icon, contentDescription = tab.label) },
                                                 label = {
                                                     Text(

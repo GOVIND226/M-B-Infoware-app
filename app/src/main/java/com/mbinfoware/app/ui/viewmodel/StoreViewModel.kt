@@ -74,7 +74,9 @@ data class StoreUiState(
     val serviceAreaConfig: ServiceAreaConfig = ServiceAreaConfig.DEFAULT,
     val searchQuery: String = "",
     val selectedCategory: String = "All",
+    val selectedBrand: String = "All",
     val selectedPriceRange: String = "All",
+    val inStockOnly: Boolean = false,
     val selectedSort: String = "Featured",
     val selectedProduct: Product? = null,
     val selectedProductReviews: List<ProductReview> = emptyList(),
@@ -102,6 +104,11 @@ data class StoreUiState(
     val isBusy: Boolean = false
 ) {
     val isGuestMode: Boolean get() = currentUserId.isBlank()
+    val activeFilterCount: Int
+        get() = (if (selectedCategory != "All") 1 else 0) +
+            (if (selectedBrand != "All") 1 else 0) +
+            (if (selectedPriceRange != "All") 1 else 0) +
+            (if (inStockOnly) 1 else 0)
     val orderTotals get() = InputValidators.calculateOrderTotals(cartItems)
     val cartCount: Int get() = orderTotals.itemsCount.toInt()
     val cartGrossItemsTotal: Long get() = orderTotals.grossItemsTotal
@@ -476,7 +483,9 @@ class StoreViewModel(
                 currentPage = AppPage.SHOP,
                 pageHistory = newHistory,
                 selectedCategory = "All",
+                selectedBrand = "All",
                 selectedPriceRange = "All",
+                inStockOnly = false,
                 isCartSheetOpen = false
             )
         }
@@ -534,10 +543,19 @@ class StoreViewModel(
 
     fun updateSearchQuery(query: String) = _uiState.update { it.copy(searchQuery = query) }
     fun selectCategory(category: String) = _uiState.update { it.copy(selectedCategory = category) }
+    fun selectBrand(brand: String) = _uiState.update { it.copy(selectedBrand = brand) }
     fun selectPriceRange(range: String) = _uiState.update { it.copy(selectedPriceRange = range) }
+    fun setInStockOnly(enabled: Boolean) = _uiState.update { it.copy(inStockOnly = enabled) }
     fun selectSort(sort: String) = _uiState.update { it.copy(selectedSort = sort) }
     fun resetFilters() = _uiState.update {
-        it.copy(searchQuery = "", selectedCategory = "All", selectedPriceRange = "All", selectedSort = "Featured")
+        it.copy(
+            searchQuery = "",
+            selectedCategory = "All",
+            selectedBrand = "All",
+            selectedPriceRange = "All",
+            inStockOnly = false,
+            selectedSort = "Featured"
+        )
     }
 
     fun openProductDetail(product: Product) {
@@ -668,7 +686,9 @@ class StoreViewModel(
 
     fun incrementCart(product: Product) {
         if (_uiState.value.isGuestMode) {
-            _uiState.update { it.copy(selectedProduct = null) }
+            if (_uiState.value.currentPage != AppPage.PRODUCT_DETAIL) {
+                _uiState.update { it.copy(selectedProduct = null) }
+            }
             requestSignInPrompt("Sign in with Google to add ${product.name} to your cart.")
             return
         }

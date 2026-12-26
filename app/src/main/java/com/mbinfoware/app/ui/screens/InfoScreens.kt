@@ -370,7 +370,7 @@ fun PrivacyPolicyScreen(onBack: () -> Unit) {
 
     LegalDocumentScaffold(
         title = "Privacy Policy",
-        subtitle = "Effective November 30, 2026 • India DPDP & Google Play Compliant",
+        subtitle = "Last updated December 2026 • M B Infoware, Surendranagar",
         webUrl = BusinessInfo.PRIVACY_POLICY_URL,
         sections = sections,
         onBack = onBack,
