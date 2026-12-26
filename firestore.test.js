@@ -2021,6 +2021,34 @@ test("30. Phase 13 GST Credit/Debit Notes: owner-only readable; denied to employ
   await assertFails(ownerDb.collection("gst_notes").doc("cn_1").set({ noteType: "CREDIT_NOTE" }));
 });
 
+// 31. Phase 14 Analytics Rollups: Owner-Only Read, Internal Events Denied, Zero Client Writes
+test("31. Phase 14 Analytics Rollups: owner-only readable; employees & /analytics_events denied; zero client writes", async () => {
+  const ownerDb = testEnv.authenticatedContext(ADMIN_UID, {
+    email: ADMIN_EMAIL,
+    email_verified: true,
+    role: "OWNER",
+    staffActive: true,
+  }).firestore();
+  const empDb = testEnv.authenticatedContext("emp_an_1", {
+    email: "an@mbinfoware.in",
+    email_verified: true,
+    role: "EMPLOYEE",
+    staffActive: true,
+  }).firestore();
+
+  await assertSucceeds(ownerDb.collection("analytics_daily").get());
+  await assertSucceeds(ownerDb.collection("analytics_monthly").get());
+  await assertSucceeds(ownerDb.collection("analytics_reconciliation").get());
+
+  await assertFails(empDb.collection("analytics_daily").get());
+  await assertFails(empDb.collection("analytics_monthly").get());
+  await assertFails(empDb.collection("analytics_reconciliation").get());
+  await assertFails(ownerDb.collection("analytics_events").get());
+
+  await assertFails(ownerDb.collection("analytics_daily").doc("2026-12-26").set({ grossSalesInr: 100 }));
+  await assertFails(ownerDb.collection("analytics_monthly").doc("2026-12").set({ grossSalesInr: 100 }));
+});
+
 
 
 
